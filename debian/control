@@ -7,7 +7,7 @@ Build-Depends:
  dh-python,
  pybuild-plugin-pyproject,
  python3-all,
- python3-hatchling (>= 0.15.0),
+ python3-hatchling (>= 1.21.0),
  ronn (>=0.9),
 Standards-Version: 4.6.2
 Homepage: https://github.com/truenas/py-libzfs
