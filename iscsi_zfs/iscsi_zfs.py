@@ -9,6 +9,9 @@ import os.path
 import re
 import stat
 import sys
+import json
+import subprocess
+
 from argparse import ArgumentParser, Namespace
 from datetime import datetime, UTC
 from functools import cached_property
@@ -19,18 +22,86 @@ from typing import Iterator, Tuple, Iterable, Any, Generator
 
 import coloredlogs
 from filelock import FileLock
-from libzfs_core import lzc_list_children, lzc_get_props
 from rtslib import NetworkPortal
 from rtslib_fb import RTSRoot, BlockStorageObject, Target, LUN, TPG
 from rtslib_fb.fabric import ISCSIFabricModule
 from slugify import slugify
+
+
+class ZFS:
+    """
+    Represents a wrapper around the ZFS system utilities, providing access to a few limited operations.
+    """
+
+    @staticmethod
+    def _run_json_command(executable: str, args: list[str]) -> dict[str, Any]:
+        """
+        Runs a system command with appropriate flags to get parsable JSON output.
+        :param executable: The executable to run. Typically, either /usr/bin/zfs or /usr/bin/zpool.
+        :param args: The arguments to pass to the command.
+        :return: The parsed output.
+        """
+
+        raw_json = subprocess.run([executable, *args, "--json", "-p"], capture_output=True).stdout
+        if not raw_json:
+            return { }
+
+        return json.loads(raw_json.decode("utf-8"))
+
+    @staticmethod
+    def _run_zfs_command(args: list[str]) -> dict[str, Any]:
+        """
+        Runs a zfs command (/usr/bin/zfs).
+        :param args: The arguments to the command.
+        :return: The results of the command.
+        """
+        return ZFS._run_json_command("/usr/bin/zfs", args)
+
+    @staticmethod
+    def _run_zpool_command(args: list[str]) -> dict[str, Any]:
+        """
+        Runs a zpool command (/usr/bin/zpool).
+        :param args: The arguments to the command.
+        :return: The results of the command.
+        """
+        return ZFS._run_json_command("/usr/bin/zpool", args)
+
+    @staticmethod
+    def list_children(dataset: str, recursive: bool = True) -> dict[str, dict[str, Any]]:
+        """
+        Lists children of the given dataset.
+        :param dataset: The dataset to list the children of.
+        :param recursive: Whether to list children recursively. If False, only direct children will be listed.
+        :return: The children.
+        """
+        args = ["-r", dataset] if recursive else ["-d", "1", dataset]
+        data = ZFS._run_zfs_command(["list"] + args)
+
+        children = data.get("datasets", { })
+        children.pop(dataset)
+
+        return children
+
+    @staticmethod
+    def get_properties(dataset: str) -> dict[str, dict[str, Any]]:
+        """
+        Gets the ZFS properties of the given dataset.
+        :param dataset: The dataset.
+        :return: The properties. Each property is a dictionary with a value and source property. Values are always
+        returned as strings. The source property describes where the value was sourced from (local, inherited, or
+        default).
+        """
+        data = ZFS._run_zfs_command(["get", "all", dataset])
+
+        return data.get("datasets", { }).get(dataset, { }).get("properties", { })
+
 
 class ZFSDataset:
     """
     Represents a simple wrapper around a ZFS dataset. Properties are cached at time of creation.
     """
 
-    def __init__(self, name: bytes, parent: ZFSDataset | None = None):
+    def __init__(self, name: str, parent: ZFSDataset | None = None):
         """
         Initializes a new instance of the ZFSDataset class.
 
@@ -38,10 +109,10 @@ class ZFSDataset:
         :param parent: The dataset's parent, if any.
         """
 
-        self._name = name
+        self.name = name
 
         self.parent = parent
-        self.properties: dict[bytes, Any] = lzc_get_props(name)
+        self.properties = ZFS.get_properties(name)
 
     def __str__(self) -> str:
         """
@@ -65,15 +136,6 @@ class ZFSDataset:
         return root
 
     @cached_property
-    def name(self) -> str:
-        """
-        Gets the name of the dataset.
-        :return: The name.
-        """
-
-        return self._name.decode("utf-8")
-
-    @cached_property
     def guid(self) -> int:
         """
         Gets the ZFS GUID of the dataset.
@@ -81,7 +143,7 @@ class ZFSDataset:
         :return: The GUID.
         """
 
-        return int(self.properties[b"guid"])
+        return int(self.properties["guid"]["value"])
 
     @cached_property
     def creation(self) -> datetime:
@@ -90,7 +152,7 @@ class ZFSDataset:
         :return: The time.
         """
 
-        return datetime.fromtimestamp(int(self.properties.get(b"creation")), tz=UTC)
+        return datetime.fromtimestamp(int(self.properties["creation"]["value"]), tz=UTC)
 
     @cached_property
     def type(self) -> str:
@@ -100,7 +162,7 @@ class ZFSDataset:
         :return: The type.
         """
 
-        return self.properties[b"type"]
+        return self.properties["type"]["value"]
 
     def children(self) -> Generator[ZFSDataset]:
         """
@@ -109,8 +171,8 @@ class ZFSDataset:
         :return: The children.
         """
 
-        for child in lzc_list_children(self._name):
-            yield ZFSDataset(child, self)
+        for child_name in ZFS.list_children(self.name).keys():
+            yield ZFSDataset(child_name, self)
 
 class IQN:
     """
@@ -266,11 +328,11 @@ class ZFSiSCSIVolume:
         :return: The IQN.
         """
 
-        explicit_target = self.volume.properties.get(b"iscsi:target")
+        explicit_target = self.volume.properties.get("iscsi:target", { }).get("value")
         if not explicit_target:
             return self._default_target_name
 
-        return IQN.parse(explicit_target.decode("utf-8"))
+        return IQN.parse(explicit_target)
 
     @cached_property
     def lun(self) -> int:
@@ -280,7 +342,7 @@ class ZFSiSCSIVolume:
 
         :return: The LUN number.
         """
-        iscsi_lun = self.volume.properties.get(b"iscsi:lun")
+        iscsi_lun = self.volume.properties.get("iscsi:lun", { }).get("value")
         if not iscsi_lun:
             return 0
 
@@ -296,11 +358,11 @@ class ZFSiSCSIVolume:
         :return: The ACLs, if any.
         """
 
-        iscsi_acls = self.volume.properties.get(b"iscsi:acls")
+        iscsi_acls = self.volume.properties.get("iscsi:acls", { }).get("value")
         if not iscsi_acls:
             return []
 
-        return [acl for acl in iscsi_acls.decode("utf-8").split(";") if acl]
+        return [acl for acl in iscsi_acls.split(";") if acl]
 
     @cached_property
     def use_chap(self) -> bool:
@@ -315,11 +377,11 @@ class ZFSiSCSIVolume:
         :return: True if CHAP should be enabled; otherwise, false.
         """
 
-        iscsi_chap = self.volume.properties.get(b"iscsi:chap")
+        iscsi_chap = self.volume.properties.get("iscsi:chap", { }).get("value")
         if not iscsi_chap:
             return True
 
-        return bool(iscsi_chap)
+        return iscsi_chap == "on"
 
     @cached_property
     def chap_credentials(self) -> Path:
@@ -333,12 +395,12 @@ class ZFSiSCSIVolume:
         """
 
         # explicit property comes first
-        iscsi_chap_credentials = self.volume.properties.get(b"iscsi:chap_credentials")
+        iscsi_chap_credentials = self.volume.properties.get("iscsi:chap_credentials", { }).get("value")
         if not iscsi_chap_credentials:
             # fall back to system-level default configuration
             return Path("/") / "etc" / "iscsi-zfs" / "chap.conf"
 
-        return Path(iscsi_chap_credentials.decode("utf-8"))
+        return Path(iscsi_chap_credentials)
 
 
     @cached_property
@@ -392,9 +454,9 @@ class ZFSiSCSIVolume:
         :return: The portals, as pairs of IP addresses and port numbers.
         """
 
-        iscsi_portals = self.volume.properties.get(b"iscsi:portals")
+        iscsi_portals = self.volume.properties.get("iscsi:portals", { }).get("value")
 
-        raw_portals = "0.0.0.0:3260" if not iscsi_portals else iscsi_portals.decode("utf-8")
+        raw_portals = "0.0.0.0:3260" if not iscsi_portals else iscsi_portals
         return [
             (address, int(port)) for (address, port) in [
                 raw_portal.split(":") for raw_portal in raw_portals.split(";")
@@ -546,7 +608,7 @@ class Program:
             logging.info(f"scanning for iSCSI configuration on {pool_or_dataset_name}")
 
             # pick out the enabled volumes only, ignoring the rest
-            iscsi_volumes = [volume for volume in self._get_zfs_iscsi_volumes(pool_name.encode("utf-8")) if volume.enabled]
+            iscsi_volumes = [volume for volume in self._get_zfs_iscsi_volumes(pool_name) if volume.enabled]
 
             if dataset_name:
                 # determine the iqn
@@ -591,7 +653,7 @@ class Program:
             targets = self._get_managed_targets(pool_name)
 
             if dataset_name:
-                iscsi_volumes = self._get_zfs_iscsi_volumes(pool_name.encode("utf-8"))
+                iscsi_volumes = self._get_zfs_iscsi_volumes(pool_name)
 
                 # determine target name of the dataset
                 dataset_volume = next((volume for volume in iscsi_volumes if volume.volume.name == dataset_name), None)
@@ -920,7 +982,7 @@ class Program:
         )
 
     @staticmethod
-    def _get_zfs_iscsi_volumes(pool_name: bytes) -> list[ZFSiSCSIVolume]:
+    def _get_zfs_iscsi_volumes(pool_name: str) -> list[ZFSiSCSIVolume]:
         """
         Recursively searches the named ZFS pool for iSCSI-enabled ZFS volumes, loading their desired configuration into
         usable objects.
@@ -942,17 +1004,17 @@ class Program:
             volumes: list[ZFSiSCSIVolume] = []
 
             for dataset in parent.children():
-                if dataset.type is not "volume":
+                if dataset.type != "volume":
                     volumes.extend(_get_parented_iscsi_volumes(dataset))
                     continue
 
-                iscsi_share = bool(dataset.properties.get(b"iscsi:share"))
+                iscsi_share = dataset.properties.get("iscsi:share", { }).get("value")
 
                 if not iscsi_share:
                     continue
 
                 logging.debug(f"found iSCSI configuration for {dataset.name}")
-                volumes.append(ZFSiSCSIVolume(dataset, iscsi_share))
+                volumes.append(ZFSiSCSIVolume(dataset, iscsi_share == "on"))
 
             return volumes
 
