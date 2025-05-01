@@ -1,4 +1,4 @@
-iscsi-zfs (1.2.0+deb13~alpha1) UNRELEASED; urgency=medium
+iscsi-zfs (1.2.0+deb13) trixie; urgency=medium
 
   * Port to using zfsutils-linux directly.
 
