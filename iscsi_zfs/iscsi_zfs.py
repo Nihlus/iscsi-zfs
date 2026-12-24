@@ -55,7 +55,7 @@ class ZFS:
         /usr/bin/zpool.
         :param args: The arguments to pass to the command.
         :return: The parsed output.
-        :raise RuntimeError: Raised when the command exits with a non-zero status.
+        :raise ZFSCommandError: Raised when the command exits with a non-zero status.
         """
 
         result = subprocess.run(
