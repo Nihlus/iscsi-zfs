@@ -27,31 +27,41 @@ from rtslib_fb import RTSRoot, BlockStorageObject, Target, LUN, TPG
 from rtslib_fb.fabric import ISCSIFabricModule
 from slugify import slugify
 
+
 class ZFSCommandError(subprocess.CalledProcessError):
     """
     Raised when a ZFS-related command exits with a non-zero status.
     """
 
     def __str__(self) -> str:
-        stderr = self.stderr.decode("utf-8", errors="replace").strip() if self.stderr else ""
+        stderr = self.stderr.decode(
+            "utf-8",
+            errors="replace"
+        ).strip() if self.stderr else ""
         return f"{super().__str__()} {stderr}".strip()
+
 
 class ZFS:
     """
-    Represents a wrapper around the ZFS system utilities, providing access to a few limited operations.
+    Represents a wrapper around the ZFS system utilities, providing access to a few
+    limited operations.
     """
 
     @staticmethod
     def _run_json_command(executable: str, args: list[str]) -> dict[str, Any]:
         """
         Runs a system command with appropriate flags to get parsable JSON output.
-        :param executable: The executable to run. Typically, either /usr/bin/zfs or /usr/bin/zpool.
+        :param executable: The executable to run. Typically, either /usr/bin/zfs or
+        /usr/bin/zpool.
         :param args: The arguments to pass to the command.
         :return: The parsed output.
         :raise RuntimeError: Raised when the command exits with a non-zero status.
         """
 
-        result = subprocess.run([executable, *args, "--json", "-p"], capture_output=True)
+        result = subprocess.run(
+            [executable, *args, "--json", "-p"],
+            capture_output=True
+        )
         if result.returncode != 0:
             raise ZFSCommandError(
                 result.returncode,
@@ -62,7 +72,7 @@ class ZFS:
 
         raw_json = result.stdout
         if not raw_json:
-            return { }
+            return {}
 
         return json.loads(raw_json.decode("utf-8"))
 
@@ -85,17 +95,19 @@ class ZFS:
         return ZFS._run_json_command("/usr/bin/zpool", args)
 
     @staticmethod
-    def list_children(dataset: str, recursive: bool = True) -> dict[str, dict[str, Any]]:
+    def list_children(dataset: str, recursive: bool = True) -> dict[
+        str, dict[str, Any]]:
         """
         Lists children of the given dataset.
         :param dataset: The dataset to list the children of.
-        :param recursive: Whether to list children recursively. If False, only direct children will be listed.
+        :param recursive: Whether to list children recursively. If False, only direct
+        children will be listed.
         :return: The children.
         """
         args = ["-r", dataset] if recursive else ["-d", "1", dataset]
         data = ZFS._run_zfs_command(["list"] + args)
 
-        children = data.get("datasets", { })
+        children = data.get("datasets", {})
         children.pop(dataset)
 
         return children
@@ -105,25 +117,29 @@ class ZFS:
         """
         Gets the ZFS properties of the given dataset.
         :param dataset: The dataset.
-        :return: The properties. Each property is a dictionary with a value and source property. Values are always
-        returned as strings. The source property describes where the value was sourced from (local, inherited, or
+        :return: The properties. Each property is a dictionary with a value and
+        source property. Values are always
+        returned as strings. The source property describes where the value was
+        sourced from (local, inherited, or
         default).
         """
         data = ZFS._run_zfs_command(["get", "all", dataset])
 
-        return data.get("datasets", { }).get(dataset, { }).get("properties", { })
+        return data.get("datasets", {}).get(dataset, {}).get("properties", {})
 
 
 class ZFSDataset:
     """
-    Represents a simple wrapper around a ZFS dataset. Properties are cached at time of creation.
+    Represents a simple wrapper around a ZFS dataset. Properties are cached at time
+    of creation.
     """
 
     def __init__(self, name: str, parent: ZFSDataset | None = None):
         """
         Initializes a new instance of the ZFSDataset class.
 
-        :param name: The name of the dataset. This is typically a full "path" to the dataset.
+        :param name: The name of the dataset. This is typically a full "path" to the
+        dataset.
         :param parent: The dataset's parent, if any.
         """
 
@@ -192,14 +208,17 @@ class ZFSDataset:
         for child_name in ZFS.list_children(self.name).keys():
             yield ZFSDataset(child_name, self)
 
+
 class IQN:
     """
-    Represents an iSCSI Qualified Name, composed of sub-elements that uniquely identify the iSCSI resource within the
+    Represents an iSCSI Qualified Name, composed of sub-elements that uniquely
+    identify the iSCSI resource within the
     scope of the authority's control.
 
     :ivar year: The year when the resource was defined.
     :ivar month: The month when the resource was defined.
-    :ivar authority: The authority within which the resource is guaranteed to be uniquely represented.
+    :ivar authority: The authority within which the resource is guaranteed to be
+    uniquely represented.
     :ivar unique_name: The unique name of the resource.
     """
 
@@ -214,7 +233,8 @@ class IQN:
 
         :param year: The year when the resource was defined.
         :param month: The month when the resource was defined.
-        :param authority: The authority within which the resource is guaranteed to be uniquely represented.
+        :param authority: The authority within which the resource is guaranteed to be
+        uniquely represented.
         :param unique_name: The unique name of the resource.
         """
 
@@ -222,7 +242,10 @@ class IQN:
             raise ValueError(f"{month} is not a valid month")
 
         if not IQN._authority_regex.match(authority):
-            raise ValueError(f"\"{authority}\" is not a valid iSCSI authority (should be reversed domain name)")
+            raise ValueError(
+                f"\"{authority}\" is not a valid iSCSI authority (should be reversed "
+                f"domain name)"
+            )
 
         self.year = year
         self.month = month
@@ -265,7 +288,8 @@ class IQN:
 
         :param value: The string to parse.
         :return: The parsed IQN.
-        :raises ValueError: Raised when some component of the input string is not valid as part of an IQN.
+        :raises ValueError: Raised when some component of the input string is not
+        valid as part of an IQN.
         """
 
         selector_parts = value.split(":", maxsplit=2)
@@ -293,10 +317,12 @@ class ZFSiSCSIVolume:
     """
     Represents information about an iSCSI-enabled ZFS volume.
 
-    iSCSI-related properties are post-filled by the application and are not part of the object's own initialization.
+    iSCSI-related properties are post-filled by the application and are not part of
+    the object's own initialization.
 
     :ivar volume: The ZFS volume to which the iSCSI information belongs.
-    :ivar enabled: Whether the volume is enabled and should be considered during target configuration.
+    :ivar enabled: Whether the volume is enabled and should be considered during
+    target configuration.
     :ivar iscsi_backstore: The block storage object associated the volume.
     :ivar iscsi_target: The iSCSI target to which the volume belongs.
     :ivar iscsi_lun: The iSCSI Logical Unit to which the volume belongs.
@@ -340,13 +366,15 @@ class ZFSiSCSIVolume:
     @cached_property
     def target_iqn(self) -> IQN:
         """
-        Gets the IQN of the iSCSI target the volume belongs to. The target can be explicitly set via the
-        ``iscsi:target`` ZFS property. If the property is not set, a default target unique to this volume is used.
+        Gets the IQN of the iSCSI target the volume belongs to. The target can be
+        explicitly set via the
+        ``iscsi:target`` ZFS property. If the property is not set, a default target
+        unique to this volume is used.
 
         :return: The IQN.
         """
 
-        explicit_target = self.volume.properties.get("iscsi:target", { }).get("value")
+        explicit_target = self.volume.properties.get("iscsi:target", {}).get("value")
         if not explicit_target:
             return self._default_target_name
 
@@ -355,12 +383,14 @@ class ZFSiSCSIVolume:
     @cached_property
     def lun(self) -> int:
         """
-        Gets the LUN number the volume should be exposed as in the iSCSI target. The LUN number can be explicitly set
-        via the ``iscsi:lun`` ZFS property. If the property is not set, the LUN number defaults to 0.
+        Gets the LUN number the volume should be exposed as in the iSCSI target. The
+        LUN number can be explicitly set
+        via the ``iscsi:lun`` ZFS property. If the property is not set, the LUN
+        number defaults to 0.
 
         :return: The LUN number.
         """
-        iscsi_lun = self.volume.properties.get("iscsi:lun", { }).get("value")
+        iscsi_lun = self.volume.properties.get("iscsi:lun", {}).get("value")
         if not iscsi_lun:
             return 0
 
@@ -369,14 +399,16 @@ class ZFSiSCSIVolume:
     @cached_property
     def acls(self) -> list[str]:
         """
-        Gets a list of the iSCSI initiators allowed to access the volume (iSCSI ACLs). The ACLs can be explicitly set
-        via the ``iscsi:acls`` ZFS property as a semicolon-separated list. If the property is not set, the resulting list
+        Gets a list of the iSCSI initiators allowed to access the volume (iSCSI
+        ACLs). The ACLs can be explicitly set
+        via the ``iscsi:acls`` ZFS property as a semicolon-separated list. If the
+        property is not set, the resulting list
         will be empty.
 
         :return: The ACLs, if any.
         """
 
-        iscsi_acls = self.volume.properties.get("iscsi:acls", { }).get("value")
+        iscsi_acls = self.volume.properties.get("iscsi:acls", {}).get("value")
         if not iscsi_acls:
             return []
 
@@ -385,17 +417,20 @@ class ZFSiSCSIVolume:
     @cached_property
     def use_chap(self) -> bool:
         """
-        Gets a value indicating whether CHAP (Challenge Handshake Authentication Protocol) should be used for the iSCSI
-        target associated with the volume. This value can be explicitly set via the ``iscsi:chap`` ZFS property. If the
+        Gets a value indicating whether CHAP (Challenge Handshake Authentication
+        Protocol) should be used for the iSCSI
+        target associated with the volume. This value can be explicitly set via the
+        ``iscsi:chap`` ZFS property. If the
         property is not set, CHAP is enabled by default.
 
-        If multiple volumes in an iSCSI target disagree on whether to enable CHAP, the volume(s) who want CHAP "win" and
+        If multiple volumes in an iSCSI target disagree on whether to enable CHAP,
+        the volume(s) who want CHAP "win" and
         CHAP is enabled.
 
         :return: True if CHAP should be enabled; otherwise, false.
         """
 
-        iscsi_chap = self.volume.properties.get("iscsi:chap", { }).get("value")
+        iscsi_chap = self.volume.properties.get("iscsi:chap", {}).get("value")
         if not iscsi_chap:
             return True
 
@@ -404,28 +439,35 @@ class ZFSiSCSIVolume:
     @cached_property
     def chap_credentials(self) -> Path:
         """
-        Gets a filesystem path to a file containing the CHAP (Challenge Handshake Authentication Protocol) credentials
-        to use for the iSCSI target associated with the volume. This value can be explicitly set via the
-        ``iscsi:chap_credentials`` ZFS property. If the property is not set, the path defaults to
+        Gets a filesystem path to a file containing the CHAP (Challenge Handshake
+        Authentication Protocol) credentials
+        to use for the iSCSI target associated with the volume. This value can be
+        explicitly set via the
+        ``iscsi:chap_credentials`` ZFS property. If the property is not set, the path
+        defaults to
         ``/etc/iscsi-zfs/chap.conf``.
 
         :return: The path to the credentials file.
         """
 
         # explicit property comes first
-        iscsi_chap_credentials = self.volume.properties.get("iscsi:chap_credentials", { }).get("value")
+        iscsi_chap_credentials = self.volume.properties.get(
+            "iscsi:chap_credentials",
+            {}
+        ).get("value")
         if not iscsi_chap_credentials:
             # fall back to system-level default configuration
             return Path("/") / "etc" / "iscsi-zfs" / "chap.conf"
 
         return Path(iscsi_chap_credentials)
 
-
     @cached_property
     def wwn(self) -> str:
         """
-        Gets the vendor-assigned component of the iSCSI WWN (World-Wide Name) that the volume's backing block storage
-        should have. iSCSI typically uses a Format 6 Address for its WWNs, giving us 100 bits of vendor-assigned data to
+        Gets the vendor-assigned component of the iSCSI WWN (World-Wide Name) that
+        the volume's backing block storage
+        should have. iSCSI typically uses a Format 6 Address for its WWNs, giving us
+        100 bits of vendor-assigned data to
         play with.
 
         The structure of a Format 6 Address is as follows::
@@ -435,8 +477,10 @@ class ZFSiSCSIVolume:
             +---+-------+---------------+-------------------------+
             4-bit 24-bit  36-bit          64-bit
 
-        In our case, we use the ZFS GUIDs of the pool and the dataset to form our unique identifier. We assign the first
-        36 bits of the pool's GUID to the Vendor Assigned data, and the entire dataset GUID to the Vendor Assigned
+        In our case, we use the ZFS GUIDs of the pool and the dataset to form our
+        unique identifier. We assign the first
+        36 bits of the pool's GUID to the Vendor Assigned data, and the entire
+        dataset GUID to the Vendor Assigned
         Extension. Therefore, a WWN created by this program is structured as follows::
 
             +---+-------+---------------+-------------------------+
@@ -447,7 +491,8 @@ class ZFSiSCSIVolume:
         :return: The WWN.
         """
 
-        # special handling: a ZFS GUID is a 64-bit random number, which needs some massaging to get a "real" hexadecimal
+        # special handling: a ZFS GUID is a 64-bit random number, which needs some
+        # massaging to get a "real" hexadecimal
         # string out of.
         pool_guid = '{:016x}'.format(self.volume.pool.guid & ((1 << 64) - 1))
         dataset_guid = '{:016x}'.format(self.guid & ((1 << 64) - 1))
@@ -472,7 +517,7 @@ class ZFSiSCSIVolume:
         :return: The portals, as pairs of IP addresses and port numbers.
         """
 
-        iscsi_portals = self.volume.properties.get("iscsi:portals", { }).get("value")
+        iscsi_portals = self.volume.properties.get("iscsi:portals", {}).get("value")
 
         raw_portals = "0.0.0.0:3260" if not iscsi_portals else iscsi_portals
         return [
@@ -494,9 +539,12 @@ class ZFSiSCSIVolume:
     @cached_property
     def guid(self) -> int:
         """
-        Gets the ZFS GUID of the dataset. Note that a ZFS GUID is not the same as what most people understand a GUID to
-        be; rather, it is represented as a 64-bit unsigned integer and is typically presented as a raw numeric value.
-        Due to Python's design, the value returned here is a two's-complement signed integer and needs to be
+        Gets the ZFS GUID of the dataset. Note that a ZFS GUID is not the same as
+        what most people understand a GUID to
+        be; rather, it is represented as a 64-bit unsigned integer and is typically
+        presented as a raw numeric value.
+        Due to Python's design, the value returned here is a two's-complement signed
+        integer and needs to be
         post-processed if any representation changes are required.
 
         :return: The GUID.
@@ -507,7 +555,8 @@ class ZFSiSCSIVolume:
     @cached_property
     def _default_target_name(self) -> IQN:
         """
-        Gets the default iSCSI target name of the volume. This value is used if no target name is explicitly set, and is
+        Gets the default iSCSI target name of the volume. This value is used if no
+        target name is explicitly set, and is
         unique for this volume.
 
         :return: The default target IQN.
@@ -555,10 +604,10 @@ class CHAPCredentials:
         file_mode = file_status.st_mode
 
         if (
-            stat.S_IRGRP & file_mode or
-            stat.S_IROTH & file_mode or
-            stat.S_IWGRP & file_mode or
-            stat.S_IWOTH & file_mode
+                stat.S_IRGRP & file_mode or
+                stat.S_IROTH & file_mode or
+                stat.S_IWGRP & file_mode or
+                stat.S_IWOTH & file_mode
         ):
             logging.warning(
                 f"insecure file permissions on {path} - only the owner of the "
@@ -591,7 +640,8 @@ class Program:
 
     def reload(self, pool_or_dataset_name: str) -> int:
         """
-        Reloads the ZFS-based iSCSI configuration for the given pool or dataset, deactivating
+        Reloads the ZFS-based iSCSI configuration for the given pool or dataset,
+        deactivating
         and then activating all applicable targets.
 
         :param pool_or_dataset_name: The name of the pool or dataset to operate on.
@@ -610,14 +660,16 @@ class Program:
 
     def activate(self, pool_or_dataset_name: str) -> int:
         """
-        Activates ZFS-based iSCSI configuration, creating, updating, or deleting targets and backstores as
+        Activates ZFS-based iSCSI configuration, creating, updating, or deleting
+        targets and backstores as
         required.
 
         :param pool_or_dataset_name: The name of the pool or dataset to operate on.
         :return: The return code of the program.
         """
 
-        # save the current configuration so that it can be restored if we fail for any reason
+        # save the current configuration so that it can be restored if we fail for
+        # any reason
         current_config = self._rts_root.dump()
 
         try:
@@ -628,11 +680,16 @@ class Program:
             logging.info(f"scanning for iSCSI configuration on {pool_or_dataset_name}")
 
             # pick out the enabled volumes only, ignoring the rest
-            iscsi_volumes = [volume for volume in self._get_zfs_iscsi_volumes(pool_name) if volume.enabled]
+            iscsi_volumes = [volume for volume in self._get_zfs_iscsi_volumes(pool_name)
+                             if volume.enabled]
 
             if dataset_name:
                 # determine the iqn
-                dataset_volume = next((volume for volume in iscsi_volumes if volume.volume.name == dataset_name), None)
+                dataset_volume = next(
+                    (volume for volume in iscsi_volumes if
+                     volume.volume.name == dataset_name),
+                    None
+                )
 
                 if not dataset_volume:
                     logging.error(f"dataset {dataset_name} not found")
@@ -641,7 +698,8 @@ class Program:
                 dataset_iqn = dataset_volume.target_iqn
 
                 # find all volumes that belong to the iqn
-                iscsi_volumes = [volume for volume in iscsi_volumes if volume.target_iqn == dataset_iqn]
+                iscsi_volumes = [volume for volume in iscsi_volumes if
+                                 volume.target_iqn == dataset_iqn]
 
             self._configure_targets(iscsi_volumes)
         except Exception as e:
@@ -655,13 +713,15 @@ class Program:
 
     def deactivate(self, pool_or_dataset_name: str) -> int:
         """
-        Deactivates ZFS-based iSCSI targets and backstores, removing them from the configuration.
+        Deactivates ZFS-based iSCSI targets and backstores, removing them from the
+        configuration.
 
         :param pool_or_dataset_name: The name of the pool to operate on.
         :return: The return code of the program.
         """
 
-        # save the current configuration so that it can be restored if we fail for any reason
+        # save the current configuration so that it can be restored if we fail for
+        # any reason
         current_config = self._rts_root.dump()
 
         try:
@@ -676,7 +736,11 @@ class Program:
                 iscsi_volumes = self._get_zfs_iscsi_volumes(pool_name)
 
                 # determine target name of the dataset
-                dataset_volume = next((volume for volume in iscsi_volumes if volume.volume.name == dataset_name), None)
+                dataset_volume = next(
+                    (volume for volume in iscsi_volumes if
+                     volume.volume.name == dataset_name),
+                    None
+                )
 
                 if not dataset_volume:
                     logging.error(f"dataset {dataset_name} not found")
@@ -684,7 +748,10 @@ class Program:
 
                 target_iqn = dataset_volume.target_iqn
 
-                dataset_target = next((target for target in targets if target.wwn == str(target_iqn)), None)
+                dataset_target = next(
+                    (target for target in targets if target.wwn == str(target_iqn)),
+                    None
+                )
 
                 if not dataset_target:
                     logging.info(f"target {target_iqn} not found; nothing to do")
@@ -750,7 +817,8 @@ class Program:
 
     def _configure_backstores(self, volumes: list[ZFSiSCSIVolume]) -> None:
         """
-        Configures iSCSI backstores for the given set of iSCSI-enabled ZFS volumes. Each volume will have one backstore
+        Configures iSCSI backstores for the given set of iSCSI-enabled ZFS volumes.
+        Each volume will have one backstore
         mapped to it.
 
         :param volumes: The iSCSI-enabled ZFS volumes.
@@ -762,12 +830,15 @@ class Program:
 
             :return: The storage objects.
             """
-            return (block for block in self._rts_root.storage_objects if isinstance(block, BlockStorageObject))
+            return (block for block in self._rts_root.storage_objects if
+                    isinstance(block, BlockStorageObject))
 
         def find_managed_backstore(volume: ZFSiSCSIVolume) -> BlockStorageObject | None:
             """
-            Searches for an existing backstore that matches the given ZFS volume. Backstore objects are matched based on
-            the actual device node path (or udev path) or the managed name of the backstore.
+            Searches for an existing backstore that matches the given ZFS volume.
+            Backstore objects are matched based on
+            the actual device node path (or udev path) or the managed name of the
+            backstore.
 
             :param volume: The volume to search for a matching backstore for.
             :return: The backstore, or None if no matching backstore was found.
@@ -777,19 +848,27 @@ class Program:
                 (
                     block
                     for block in get_backstores()
-                    if Path(block.udev_path) == volume.device or block.name == volume.backstore_name
+                    if Path(
+                    block.udev_path
+                ) == volume.device or block.name == volume.backstore_name
                 ),
                 None
             )
 
-        def is_consistent(backstore: BlockStorageObject, volume: ZFSiSCSIVolume) -> bool:
+        def is_consistent(
+                backstore: BlockStorageObject,
+                volume: ZFSiSCSIVolume
+        ) -> bool:
             """
-            Checks if the backstore's configuration is consistent with the given ZFS volume. Consistency, for the
-            purposes of this check, means having a matching device path, object name, and WWN (World Wide Name).
+            Checks if the backstore's configuration is consistent with the given ZFS
+            volume. Consistency, for the
+            purposes of this check, means having a matching device path, object name,
+            and WWN (World Wide Name).
 
             :param backstore: The backstore to check.
             :param volume: The ZFS volume.
-            :return: True if the backstore's configuration is consistent with the volume; otherwise, False.
+            :return: True if the backstore's configuration is consistent with the
+            volume; otherwise, False.
             """
             if Path(backstore.udev_path) != volume.device:
                 return False
@@ -808,16 +887,22 @@ class Program:
         for volume in volumes:
             managed_backstore = find_managed_backstore(volume)
             if managed_backstore and not is_consistent(managed_backstore, volume):
-                # backstores can't really be edited after creation, so we'll have to delete it and recreate it
-                logging.warning("found an existing backstore with mismatched data - deleting and recreating")
+                # backstores can't really be edited after creation, so we'll have to
+                # delete it and recreate it
+                logging.warning(
+                    "found an existing backstore with mismatched data - deleting and "
+                    "recreating"
+                )
 
                 managed_backstore.delete()
                 managed_backstore = None
 
             if not managed_backstore:
-                logging.info(f"creating backstore for {volume.volume.name} "
-                             f"using device {str(volume.device)} "
-                             f"with WWN {volume.wwn}")
+                logging.info(
+                    f"creating backstore for {volume.volume.name} "
+                    f"using device {str(volume.device)} "
+                    f"with WWN {volume.wwn}"
+                )
 
                 # create a new backstore for this volume
                 managed_backstore = BlockStorageObject(
@@ -828,31 +913,45 @@ class Program:
 
             volume.iscsi_backstore = managed_backstore
 
-    def _configure_target(self, target_iqn: str, volumes: list[ZFSiSCSIVolume]) -> Target:
+    def _configure_target(
+            self,
+            target_iqn: str,
+            volumes: list[ZFSiSCSIVolume]
+    ) -> Target:
         """
-        Configures an iSCSI target with the given IQN (iSCSI Qualified Name) and the given participating volumes. Each
+        Configures an iSCSI target with the given IQN (iSCSI Qualified Name) and the
+        given participating volumes. Each
         volume will be configured as a LUN in the target.
 
         :param target_iqn: The target IQN.
         :param volumes: The participating volumes.
         :return: The resulting target.
         """
+
         def find_managed_target(iqn: str, pool_name: str) -> Target | None:
             """
-            Searches for an existing managed target with the given IQN (iSCSI Qualified Name). Whether a target is
-            managed or not is determined via checking for a known pattern in the target's unique name.
+            Searches for an existing managed target with the given IQN (iSCSI
+            Qualified Name). Whether a target is
+            managed or not is determined via checking for a known pattern in the
+            target's unique name.
 
             :param iqn: The IQN of the target to search for.
             :param pool_name: The name of the pool the target belongs to.
             :return: The target, or None if no matching target was found.
             """
 
-            return next((target for target in self._get_managed_targets(pool_name) if target.wwn == iqn), None)
+            return next(
+                (target for target in self._get_managed_targets(pool_name) if
+                 target.wwn == iqn),
+                None
+            )
 
         def find_managed_tpg(target: Target) -> TPG | None:
             """
-            Searches for an existing managed TPG (Target Portal Group) within the given target. Currently, the first TPG
-            is always managed by this program, and all other TPGs are considered invalid.
+            Searches for an existing managed TPG (Target Portal Group) within the
+            given target. Currently, the first TPG
+            is always managed by this program, and all other TPGs are considered
+            invalid.
 
             :param target: The target to search for the TPG in.
             :return: The TPG, or None if no matching TPG was found.
@@ -860,11 +959,15 @@ class Program:
 
             return next(target.tpgs, None)
 
-        def find_managed_portals(tpg: TPG, volumes: list[ZFSiSCSIVolume]) -> list[NetworkPortal]:
+        def find_managed_portals(tpg: TPG, volumes: list[ZFSiSCSIVolume]) -> list[
+            NetworkPortal]:
             """
-            Searches for managed Network Portals within the given TPG (Target Portal Group). Managed portals are
-            identified by matching their addresses and ports to the ones configured on the iSCSI volume properties. If
-            no particular portals are configured, a default portal of 0.0.0.0:3260 is assumed.
+            Searches for managed Network Portals within the given TPG (Target Portal
+            Group). Managed portals are
+            identified by matching their addresses and ports to the ones configured
+            on the iSCSI volume properties. If
+            no particular portals are configured, a default portal of 0.0.0.0:3260 is
+            assumed.
 
             :param tpg: The TPG to search for the portals in.
             :param volumes: The iSCSI volume configurations to refer to.
@@ -874,7 +977,8 @@ class Program:
             return [
                 portal for portal in tpg.network_portals
                 if any(
-                    volume_portal[0] == portal.ip_address and volume_portal[1] == portal.port
+                    volume_portal[0] == portal.ip_address and volume_portal[
+                        1] == portal.port
                     for volume in volumes
                     for volume_portal in volume.portals
                 )
@@ -882,19 +986,25 @@ class Program:
 
         def find_managed_lun(tpg: TPG, backstore: BlockStorageObject) -> LUN | None:
             """
-            Searches for an existing managed LUN (Logical Unit) within the given TPG (Target Portal Group).
+            Searches for an existing managed LUN (Logical Unit) within the given TPG
+            (Target Portal Group).
 
             :param tpg: The TPG to search for the LUN in.
             :param backstore: The backstore to match the LUN against.
             :return: The LUN, or None if no matching LUN was found.
             """
 
-            return next((lun for lun in tpg.luns if lun.storage_object == backstore), None)
+            return next(
+                (lun for lun in tpg.luns if lun.storage_object == backstore),
+                None
+            )
 
         def is_lun_consistent(lun: LUN, volume: ZFSiSCSIVolume) -> bool:
             """
-            Determines whether the configuration of the given LUN (Logical Unit) is consistent with the given ZFS
-            volume. Consistency, in this case, is determined by comparing the LUN number with the one requested by the
+            Determines whether the configuration of the given LUN (Logical Unit) is
+            consistent with the given ZFS
+            volume. Consistency, in this case, is determined by comparing the LUN
+            number with the one requested by the
             ZFS volume.
 
             :param lun: The LUN to check the consistency of.
@@ -923,13 +1033,17 @@ class Program:
         for volume in volumes:
             for portal in volume.portals:
                 if not any(
-                    portal[0] == managed_portal.ip_address and portal[1] == managed_portal.port
-                    for managed_portal in managed_portals
+                        portal[0] == managed_portal.ip_address and portal[
+                            1] == managed_portal.port
+                        for managed_portal in managed_portals
                 ):
-                    managed_portals.append(managed_tpg.network_portal(portal[0], portal[1]))
+                    managed_portals.append(
+                        managed_tpg.network_portal(portal[0], portal[1])
+                    )
 
         # clean out other portals
-        _ = [portal.delete() for portal in managed_tpg.network_portals if portal not in managed_portals]
+        _ = [portal.delete() for portal in managed_tpg.network_portals if
+             portal not in managed_portals]
 
         # configure portal ACLs
         acls = set([acl for volume in volumes for acl in volume.acls])
@@ -961,14 +1075,21 @@ class Program:
 
             managed_lun = find_managed_lun(managed_tpg, iscsi_volume.iscsi_backstore)
             if managed_lun and not is_lun_consistent(managed_lun, iscsi_volume):
-                # LUNs can't really be edited after creation, so we'll have to delete it and recreate it
-                logging.warning("found an existing LUN with mismatched data - deleting and recreating")
+                # LUNs can't really be edited after creation, so we'll have to delete
+                # it and recreate it
+                logging.warning(
+                    "found an existing LUN with mismatched data - deleting and "
+                    "recreating"
+                )
 
                 managed_lun.delete()
                 managed_lun = None
 
             if not managed_lun:
-                managed_lun = iscsi_volume.iscsi_tpg.lun(iscsi_volume.lun, iscsi_volume.iscsi_backstore)
+                managed_lun = iscsi_volume.iscsi_tpg.lun(
+                    iscsi_volume.lun,
+                    iscsi_volume.iscsi_backstore
+                )
 
             iscsi_volume.iscsi_lun = managed_lun
 
@@ -976,7 +1097,8 @@ class Program:
 
     def _get_chap_credentials(self, path: Path) -> CHAPCredentials:
         """
-        Gets the CHAP credentials in the file at the given path, searching in an internal cache before loading the file
+        Gets the CHAP credentials in the file at the given path, searching in an
+        internal cache before loading the file
         from disk again.
 
         :param path: The path to the credentials file.
@@ -1004,7 +1126,8 @@ class Program:
     @staticmethod
     def _get_zfs_iscsi_volumes(pool_name: str) -> list[ZFSiSCSIVolume]:
         """
-        Recursively searches the named ZFS pool for iSCSI-enabled ZFS volumes, loading their desired configuration into
+        Recursively searches the named ZFS pool for iSCSI-enabled ZFS volumes,
+        loading their desired configuration into
         usable objects.
 
         :param pool_name: The name of the ZFS pool to scan.
@@ -1013,7 +1136,8 @@ class Program:
 
         def _get_parented_iscsi_volumes(parent: ZFSDataset) -> list[ZFSiSCSIVolume]:
             """
-            Recursively searches the given ZFS dataset for iSCSI-enabled ZFS volumes, loading their desired
+            Recursively searches the given ZFS dataset for iSCSI-enabled ZFS volumes,
+            loading their desired
             configuration into usable objects.
 
             :param parent: The ZFS dataset to scan.
@@ -1028,7 +1152,7 @@ class Program:
                     volumes.extend(_get_parented_iscsi_volumes(dataset))
                     continue
 
-                iscsi_share = dataset.properties.get("iscsi:share", { }).get("value")
+                iscsi_share = dataset.properties.get("iscsi:share", {}).get("value")
 
                 if not iscsi_share:
                     continue
@@ -1055,24 +1179,37 @@ def reload(args: Namespace) -> int:
 
 
 def main() -> int:
-    parser = ArgumentParser(prog="iscsi-zfs", description="Controls ZFS-based iSCSI targets")
+    parser = ArgumentParser(
+        prog="iscsi-zfs",
+        description="Controls ZFS-based iSCSI targets"
+    )
     subparsers = parser.add_subparsers(help="sub-command help")
 
     activate_parser = subparsers.add_parser("activate", help="activate help")
-    activate_parser.add_argument('pool_or_dataset_name', help="The name of the pool or dataset to operate on")
+    activate_parser.add_argument(
+        'pool_or_dataset_name',
+        help="The name of the pool or dataset to operate on"
+    )
     activate_parser.set_defaults(func=activate)
 
     deactivate_parser = subparsers.add_parser("deactivate", help="deactivate help")
-    deactivate_parser.add_argument('pool_or_dataset_name', help="The name of the pool or dataset to operate on")
+    deactivate_parser.add_argument(
+        'pool_or_dataset_name',
+        help="The name of the pool or dataset to operate on"
+    )
     deactivate_parser.set_defaults(func=deactivate)
 
     reload_parser = subparsers.add_parser("reload", help="reload help")
-    reload_parser.add_argument('pool_or_dataset_name', help="The name of the pool to operate on")
+    reload_parser.add_argument(
+        'pool_or_dataset_name',
+        help="The name of the pool to operate on"
+    )
     reload_parser.set_defaults(func=reload)
 
     args = parser.parse_args(sys.argv[1:])
 
-    # we use the same lockfile as targetcli, because we don't want step on each other's toes
+    # we use the same lockfile as targetcli, because we don't want step on each
+    # other's toes
     logging.info("acquiring lock")
     with FileLock("/var/run/targetcli.lock"):
         return args.func(args)
