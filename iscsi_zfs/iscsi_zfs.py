@@ -352,7 +352,7 @@ class ZFSiSCSIVolume:
     def acls(self) -> list[str]:
         """
         Gets a list of the iSCSI initiators allowed to access the volume (iSCSI ACLs). The ACLs can be explicitly set
-        via the ``iscsi:acls`` ZFS property as a comma-separated list. If the property is not set, the resulting list
+        via the ``iscsi:acls`` ZFS property as a semicolon-separated list. If the property is not set, the resulting list
         will be empty.
 
         :return: The ACLs, if any.
