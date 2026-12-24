@@ -1248,7 +1248,7 @@ def main() -> int:
     reload_parser = subparsers.add_parser("reload", help="reload help")
     reload_parser.add_argument(
         'pool_or_dataset_name',
-        help="The name of the pool to operate on"
+        help="The name of the pool or dataset to operate on"
     )
     reload_parser.set_defaults(func=reload)
 
