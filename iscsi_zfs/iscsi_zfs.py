@@ -1221,6 +1221,8 @@ def main() -> int:
     reload_parser.set_defaults(func=reload)
 
     args = parser.parse_args(sys.argv[1:])
+    if not hasattr(args, "func"):
+        parser.error("a subcommand is required")
 
     # we use the same lockfile as targetcli, because we don't want step on each
     # other's toes. We'll wait for up to 60 seconds before bailing out.
