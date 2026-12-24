@@ -1115,15 +1115,27 @@ class Program:
     def _get_managed_targets(self, pool_name: str) -> Iterator[Target]:
         """
         Gets an iterator over existing targets which are managed by this program.
+        Targets with a wwn that is not a valid IQN are skipped.
 
         :return: The targets.
         """
 
         target_prefix = slugify(f"zfs-{pool_name}")
-        return (
-            target for target in self._rts_root.targets
-            if IQN.parse(target.wwn).unique_name.startswith(target_prefix)
-        )
+
+        def _managed_targets() -> Iterator[Target]:
+            for target in self._rts_root.targets:
+                try:
+                    unique_name = IQN.parse(target.wwn).unique_name
+                except ValueError:
+                    logging.warning(
+                        f"target {target.wwn} is not a valid IQN - skipping"
+                    )
+                    continue
+
+                if unique_name.startswith(target_prefix):
+                    yield target
+
+        return _managed_targets()
 
     @staticmethod
     def _get_zfs_iscsi_volumes(pool_name: str) -> list[ZFSiSCSIVolume]:
