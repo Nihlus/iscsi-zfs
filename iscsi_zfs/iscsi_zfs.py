@@ -21,7 +21,7 @@ from platform import node
 from typing import Iterator, Tuple, Iterable, Any, Generator
 
 import coloredlogs
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from rtslib import NetworkPortal
 from rtslib_fb import RTSRoot, BlockStorageObject, Target, LUN, TPG
 from rtslib_fb.fabric import ISCSIFabricModule
@@ -1209,10 +1209,18 @@ def main() -> int:
     args = parser.parse_args(sys.argv[1:])
 
     # we use the same lockfile as targetcli, because we don't want step on each
-    # other's toes
+    # other's toes. We'll wait for up to 60 seconds before bailing out.
     logging.info("acquiring lock")
-    with FileLock("/var/run/targetcli.lock"):
-        return args.func(args)
+    try:
+        with FileLock("/var/run/targetcli.lock", timeout=60):
+            return args.func(args)
+    except Timeout:
+        logging.error(
+            "timed out while waiting for lock on /var/run/targetcli.lock. Is "
+            "targetcli or another instance of iscsi-zfs running?"
+        )
+
+        return 1
 
 
 if __name__ == '__main__':
