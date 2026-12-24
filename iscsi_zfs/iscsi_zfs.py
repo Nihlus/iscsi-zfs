@@ -786,8 +786,6 @@ class Program:
 
             # reduce to just the named target if one is specified.
             if dataset_name:
-                iscsi_volumes = self._get_zfs_iscsi_volumes(pool_name)
-
                 # determine target name of the dataset
                 dataset_volume = next(
                     (volume for volume in iscsi_volumes if
