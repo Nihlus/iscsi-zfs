@@ -1298,13 +1298,6 @@ def main() -> int:
         )
 
         return 1
-    except subprocess.TimeoutExpired as e:
-        logging.error(
-            f"ZFS command {e.cmd} timed out after {e.timeout} seconds. Is the pool "
-            f"degrated or unresponsive?"
-        )
-
-        return 1
 
 
 if __name__ == '__main__':
