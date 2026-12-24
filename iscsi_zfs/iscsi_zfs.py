@@ -849,11 +849,12 @@ class Program:
             """
             Caches backstores to reduce the number of lookups.
             """
+
             def __init__(self, backstores: list[BlockStorageObject]):
                 self.backstores = backstores
 
                 self.backstores_by_device = {Path(block.udev_path): block for block in
-                                        backstores}
+                                             backstores}
                 self.backstores_by_name = {block.name: block for block in backstores}
 
         def get_backstores() -> Iterator[BlockStorageObject]:
@@ -865,7 +866,10 @@ class Program:
             return (block for block in self._rts_root.storage_objects if
                     isinstance(block, BlockStorageObject))
 
-        def find_managed_backstore(volume: ZFSiSCSIVolume, cache: BackstoreCache) -> BlockStorageObject | None:
+        def find_managed_backstore(
+                volume: ZFSiSCSIVolume,
+                cache: BackstoreCache
+        ) -> BlockStorageObject | None:
             """
             Searches for an existing backstore that matches the given ZFS volume.
             Backstore objects are matched based on
