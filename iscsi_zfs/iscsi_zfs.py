@@ -732,8 +732,27 @@ class Program:
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
 
             logging.info(f"deactivating iSCSI configuration on {pool_or_dataset_name}")
-            targets = self._get_managed_targets(pool_name)
 
+            # work out which targets this pool ought to have based on its current
+            # iSCSI-enabled targets
+            iscsi_volumes = self._get_zfs_iscsi_volumes(pool_name)
+            expected_target_names = {
+                volume.target_iqn.unique_name for volume in iscsi_volumes
+            }
+
+            # only remove targets that correspond to a dataset in this pool. Anything
+            # else matching the pool's naming pattern is left alone.
+            targets = []
+            for target in self._get_managed_targets(pool_name):
+                if IQN.parse(target.wwn).unique_name in expected_target_names:
+                    targets.append(target)
+                else:
+                    logging.warning(
+                        f"target {target.wwn} has no corresponding iSCSI dataset in "
+                        f"pool {pool_name} - ignoring"
+                    )
+
+            # reduce to just the named target if one is specified.
             if dataset_name:
                 iscsi_volumes = self._get_zfs_iscsi_volumes(pool_name)
 
@@ -1140,7 +1159,7 @@ class Program:
                     )
                     continue
 
-                if unique_name.startswith(target_prefix):
+                if unique_name.startswith(target_prefix + "-"):
                     yield target
 
         return _managed_targets()
