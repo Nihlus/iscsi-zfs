@@ -547,7 +547,9 @@ class CHAPCredentials:
                 f"file should have read and write permissions"
             )
 
-        config = configparser.ConfigParser()
+        # CHAP secrets are arbitrary strings. Disable interpolation so we're certain
+        # no special characters get mangled.
+        config = configparser.ConfigParser(interpolation=None)
         config.read(path)
 
         return CHAPCredentials(config['CHAP']['Username'], config['CHAP']['Password'])
