@@ -60,8 +60,10 @@ class ZFS:
 
         result = subprocess.run(
             [executable, *args, "--json", "-p"],
-            capture_output=True
+            capture_output=True,
+            timeout=60
         )
+
         if result.returncode != 0:
             raise ZFSCommandError(
                 result.returncode,
@@ -1218,6 +1220,13 @@ def main() -> int:
         logging.error(
             "timed out while waiting for lock on /var/run/targetcli.lock. Is "
             "targetcli or another instance of iscsi-zfs running?"
+        )
+
+        return 1
+    except subprocess.TimeoutExpired as e:
+        logging.error(
+            f"ZFS command {e.cmd} timed out after {e.timeout} seconds. Is the pool "
+            f"degrated or unresponsive?"
         )
 
         return 1
