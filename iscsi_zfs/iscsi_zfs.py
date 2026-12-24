@@ -654,7 +654,7 @@ class Program:
 
         return self._activate(pool_or_dataset_name, current_config)
 
-    def _activate(self, pool_or_dataset_name: str, current_config: str) -> int:
+    def _activate(self, pool_or_dataset_name: str, current_config: dict[str, Any]) -> int:
         """
         Activates ZFS-based iSCSI configuration, creating, updating, or deleting
         targets and backstores as
@@ -706,7 +706,7 @@ class Program:
             logging.exception(e)
 
             # oops, unexpected failure - restore the previous config
-            self._rts_root.restore(current_config, clear_existing=True)
+            self._restore_config(current_config)
             return 1
 
         return 0
@@ -726,7 +726,7 @@ class Program:
 
         return self._deactivate(pool_or_dataset_name, current_config)
 
-    def _deactivate(self, pool_or_dataset_name: str, current_config: str) -> int:
+    def _deactivate(self, pool_or_dataset_name: str, current_config: dict[str, Any]) -> int:
         """
         Deactivates ZFS-based iSCSI targets and backstores, removing them from the
         configuration.
@@ -793,10 +793,24 @@ class Program:
             logging.exception(e)
 
             # oops, unexpected failure - restore the previous config
-            self._rts_root.restore(current_config, clear_existing=True)
+            self._restore_config(current_config)
             return 1
 
         return 0
+
+    def _restore_config(self, config: dict[str, Any]) -> None:
+        """
+        Restores the given RTS configuration. If the configuration is the same as the
+        running one, this function is a no-op. Unconditionally restoring the
+        configuration can result in full rebuilds of the export structure, so this
+        function should be used instead.
+        :param config: The configuration to restore.
+        """
+
+        if self._rts_root.dump() == config:
+            return
+
+        self._rts_root.restore(config, clear_existing=True)
 
     def _configure_targets(self, volumes: list[ZFSiSCSIVolume]) -> None:
         """
