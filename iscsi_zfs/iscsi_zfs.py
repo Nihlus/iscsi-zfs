@@ -27,6 +27,14 @@ from rtslib_fb import RTSRoot, BlockStorageObject, Target, LUN, TPG
 from rtslib_fb.fabric import ISCSIFabricModule
 from slugify import slugify
 
+class ZFSCommandError(subprocess.CalledProcessError):
+    """
+    Raised when a ZFS-related command exits with a non-zero status.
+    """
+
+    def __str__(self) -> str:
+        stderr = self.stderr.decode("utf-8", errors="replace").strip() if self.stderr else ""
+        return f"{super().__str__()} {stderr}".strip()
 
 class ZFS:
     """
@@ -40,9 +48,19 @@ class ZFS:
         :param executable: The executable to run. Typically, either /usr/bin/zfs or /usr/bin/zpool.
         :param args: The arguments to pass to the command.
         :return: The parsed output.
+        :raise RuntimeError: Raised when the command exits with a non-zero status.
         """
 
-        raw_json = subprocess.run([executable, *args, "--json", "-p"], capture_output=True).stdout
+        result = subprocess.run([executable, *args, "--json", "-p"], capture_output=True)
+        if result.returncode != 0:
+            raise ZFSCommandError(
+                result.returncode,
+                result.args,
+                output=result.stdout,
+                stderr=result.stderr
+            )
+
+        raw_json = result.stdout
         if not raw_json:
             return { }
 
