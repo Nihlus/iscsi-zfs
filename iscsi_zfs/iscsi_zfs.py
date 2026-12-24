@@ -831,6 +831,16 @@ class Program:
 
         logging.info("configuring targets")
 
+        if not volumes:
+            return
+
+        # snapshot the managed targets once per pool. Looking them up and reparsing
+        # everything for each target is redundant and wasteful
+        pool_name = volumes[0].volume.pool.name
+        managed_targets = {
+            target.wwn: target for target in self._get_managed_targets(pool_name)
+        }
+
         # ensure all requested targets exist
         zfs_iscsi_targets: Iterator[Tuple[str, Iterable[ZFSiSCSIVolume]]] = groupby(
             sorted(volumes, key=lambda v: str(v.target_iqn)),
@@ -838,7 +848,7 @@ class Program:
         )
 
         for target_iqn, target_volumes in zfs_iscsi_targets:
-            self._configure_target(target_iqn, list(target_volumes))
+            self._configure_target(target_iqn, list(target_volumes), managed_targets)
 
     @staticmethod
     def _remove_targets(targets: Iterable[Target], reason: str) -> None:
@@ -979,7 +989,8 @@ class Program:
     def _configure_target(
             self,
             target_iqn: str,
-            volumes: list[ZFSiSCSIVolume]
+            volumes: list[ZFSiSCSIVolume],
+            managed_targets: dict[str, Target]
     ) -> Target:
         """
         Configures an iSCSI target with the given IQN (iSCSI Qualified Name) and the
@@ -988,26 +999,9 @@ class Program:
 
         :param target_iqn: The target IQN.
         :param volumes: The participating volumes.
+        :param managed_targets: The pool's existing managed targets.
         :return: The resulting target.
         """
-
-        def find_managed_target(iqn: str, pool_name: str) -> Target | None:
-            """
-            Searches for an existing managed target with the given IQN (iSCSI
-            Qualified Name). Whether a target is
-            managed or not is determined via checking for a known pattern in the
-            target's unique name.
-
-            :param iqn: The IQN of the target to search for.
-            :param pool_name: The name of the pool the target belongs to.
-            :return: The target, or None if no matching target was found.
-            """
-
-            return next(
-                (target for target in self._get_managed_targets(pool_name) if
-                 target.wwn == iqn),
-                None
-            )
 
         def find_managed_tpg(target: Target) -> TPG | None:
             """
@@ -1079,7 +1073,7 @@ class Program:
 
         volume_names = ', '.join([iscsi_volume.volume.name for iscsi_volume in volumes])
 
-        managed_target = find_managed_target(target_iqn, volumes[0].volume.pool.name)
+        managed_target = managed_targets.get(target_iqn)
         if not managed_target:
             logging.info(f"creating target {target_iqn} for {volume_names}")
             managed_target = Target(self._iscsi_module, target_iqn)
