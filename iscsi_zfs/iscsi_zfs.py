@@ -826,6 +826,17 @@ class Program:
         :param volumes: The iSCSI-enabled ZFS volumes.
         """
 
+        class BackstoreCache:
+            """
+            Caches backstores to reduce the number of lookups.
+            """
+            def __init__(self, backstores: list[BlockStorageObject]):
+                self.backstores = backstores
+
+                self.backstores_by_device = {Path(block.udev_path): block for block in
+                                        backstores}
+                self.backstores_by_name = {block.name: block for block in backstores}
+
         def get_backstores() -> Iterator[BlockStorageObject]:
             """
             Gets the block-based backstore objects from the iSCSI backend.
@@ -835,7 +846,7 @@ class Program:
             return (block for block in self._rts_root.storage_objects if
                     isinstance(block, BlockStorageObject))
 
-        def find_managed_backstore(volume: ZFSiSCSIVolume) -> BlockStorageObject | None:
+        def find_managed_backstore(volume: ZFSiSCSIVolume, cache: BackstoreCache) -> BlockStorageObject | None:
             """
             Searches for an existing backstore that matches the given ZFS volume.
             Backstore objects are matched based on
@@ -843,19 +854,15 @@ class Program:
             backstore.
 
             :param volume: The volume to search for a matching backstore for.
+            :param cache: The cache of already-detected backstores.
             :return: The backstore, or None if no matching backstore was found.
             """
             # TODO: what if we get more than one result here?
-            return next(
-                (
-                    block
-                    for block in get_backstores()
-                    if Path(
-                    block.udev_path
-                ) == volume.device or block.name == volume.backstore_name
-                ),
-                None
-            )
+            managed_backstore = cache.backstores_by_device.get(volume.device)
+            if managed_backstore is None:
+                managed_backstore = cache.backstores_by_name.get(volume.backstore_name)
+
+            return managed_backstore
 
         def is_consistent(
                 backstore: BlockStorageObject,
@@ -886,8 +893,9 @@ class Program:
         logging.info("configuring backstores")
 
         # ensure all volumes have a block backstore
+        cache = BackstoreCache(list(get_backstores()))
         for volume in volumes:
-            managed_backstore = find_managed_backstore(volume)
+            managed_backstore = find_managed_backstore(volume, cache)
             if managed_backstore and not is_consistent(managed_backstore, volume):
                 # backstores can't really be edited after creation, so we'll have to
                 # delete it and recreate it
