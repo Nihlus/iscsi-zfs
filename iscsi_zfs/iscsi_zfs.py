@@ -738,7 +738,7 @@ class Program:
         Deactivates ZFS-based iSCSI targets and backstores, removing them from the
         configuration.
 
-        :param pool_or_dataset_name: The name of the pool to operate on.
+        :param pool_or_dataset_name: The name of the pool or dataset to operate on.
         :return: The return code of the program.
         """
 
@@ -753,7 +753,7 @@ class Program:
         Deactivates ZFS-based iSCSI targets and backstores, removing them from the
         configuration.
 
-        :param pool_or_dataset_name: The name of the pool to operate on.
+        :param pool_or_dataset_name: The name of the pool or dataset to operate on.
         :param current_config: The configuration snapshot to restore on failure.
         :return: The return code of the program.
         """
