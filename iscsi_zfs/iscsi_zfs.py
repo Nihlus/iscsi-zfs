@@ -643,18 +643,25 @@ class Program:
     def reload(self, pool_or_dataset_name: str) -> int:
         """
         Reloads the ZFS-based iSCSI configuration for the given pool or dataset,
-        deactivating
-        and then activating all applicable targets.
+        deactivating and then activating all applicable targets.
+
+        A single configuration snapshot is shared across both operations so that a
+        failure in either phase restores the configuration to how it was before the
+        reload started.
 
         :param pool_or_dataset_name: The name of the pool or dataset to operate on.
         :return: The return code of the program.
         """
 
-        return_code = self.deactivate(pool_or_dataset_name)
+        # save the current configuration so that it can be restored if we fail for
+        # any reason
+        current_config = self._rts_root.dump()
+
+        return_code = self._deactivate(pool_or_dataset_name, current_config)
         if return_code:
             return return_code
 
-        return_code = self.activate(pool_or_dataset_name)
+        return_code = self._activate(pool_or_dataset_name, current_config)
         if return_code:
             return return_code
 
@@ -673,6 +680,19 @@ class Program:
         # save the current configuration so that it can be restored if we fail for
         # any reason
         current_config = self._rts_root.dump()
+
+        return self._activate(pool_or_dataset_name, current_config)
+
+    def _activate(self, pool_or_dataset_name: str, current_config: str) -> int:
+        """
+        Activates ZFS-based iSCSI configuration, creating, updating, or deleting
+        targets and backstores as
+        required.
+
+        :param pool_or_dataset_name: The name of the pool or dataset to operate on.
+        :param current_config: The configuration snapshot to restore on failure.
+        :return: The return code of the program.
+        """
 
         try:
             parts = pool_or_dataset_name.split('/')
@@ -725,6 +745,18 @@ class Program:
         # save the current configuration so that it can be restored if we fail for
         # any reason
         current_config = self._rts_root.dump()
+
+        return self._deactivate(pool_or_dataset_name, current_config)
+
+    def _deactivate(self, pool_or_dataset_name: str, current_config: str) -> int:
+        """
+        Deactivates ZFS-based iSCSI targets and backstores, removing them from the
+        configuration.
+
+        :param pool_or_dataset_name: The name of the pool to operate on.
+        :param current_config: The configuration snapshot to restore on failure.
+        :return: The return code of the program.
+        """
 
         try:
             parts = pool_or_dataset_name.split('/')
