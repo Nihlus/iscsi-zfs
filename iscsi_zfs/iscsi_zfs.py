@@ -18,7 +18,7 @@ from functools import cached_property
 from itertools import groupby
 from pathlib import Path
 from platform import node
-from typing import Iterator, Tuple, Iterable, Any, Generator
+from typing import Iterator, Tuple, Iterable, Any
 
 import coloredlogs
 from filelock import FileLock, Timeout
@@ -97,58 +97,49 @@ class ZFS:
         return ZFS._run_json_command("/usr/bin/zpool", args)
 
     @staticmethod
-    def list_children(dataset: str, recursive: bool = True) -> dict[
-        str, dict[str, Any]]:
+    def get_recursive_properties(pool_name: str) -> dict[str, dict[str, Any]]:
         """
-        Lists children of the given dataset.
-        :param dataset: The dataset to list the children of.
-        :param recursive: Whether to list children recursively. If False, only direct
-        children will be listed.
-        :return: The children.
-        """
-        args = ["-r", dataset] if recursive else ["-d", "1", dataset]
-        data = ZFS._run_zfs_command(["list"] + args)
+        Gets the ZFS properties of the given pool and all of its descendants in a
+        single query. Snapshots and bookmarks are excluded since they can never be
+        shared over iSCSI.
 
-        children = data.get("datasets", {})
-        children.pop(dataset)
-
-        return children
-
-    @staticmethod
-    def get_properties(dataset: str) -> dict[str, dict[str, Any]]:
-        """
-        Gets the ZFS properties of the given dataset.
-        :param dataset: The dataset.
+        :param pool_name: The name of the pool. This also corresponds to the root
+        dataset of the pool, which is where the listing will begin.
         :return: The properties. Each property is a dictionary with a value and
         source property. Values are always
         returned as strings. The source property describes where the value was
         sourced from (local, inherited, or
         default).
         """
-        data = ZFS._run_zfs_command(["get", "all", dataset])
+        data = ZFS._run_zfs_command(["get", "-r", "-t", "filesystem,volume", "all", pool_name])
 
-        return data.get("datasets", {}).get(dataset, {}).get("properties", {})
+        properties = {
+            name: entry.get("properties", {})
+            for name, entry in data.get("datasets", {}).items()
+        }
+
+        return properties
 
 
 class ZFSDataset:
     """
-    Represents a simple wrapper around a ZFS dataset. Properties are cached at time
-    of creation.
+    Represents a simple wrapper around a ZFS dataset.
     """
 
-    def __init__(self, name: str, parent: ZFSDataset | None = None):
+    def __init__(self, name: str, properties: dict[str, dict[str, Any]], parent: ZFSDataset | None = None):
         """
         Initializes a new instance of the ZFSDataset class.
 
         :param name: The name of the dataset. This is typically a full "path" to the
         dataset.
+        :param properties: The properties associated with the dataset.
         :param parent: The dataset's parent, if any.
         """
 
         self.name = name
 
         self.parent = parent
-        self.properties = ZFS.get_properties(name)
+        self.properties = properties
 
     def __str__(self) -> str:
         """
@@ -189,26 +180,6 @@ class ZFSDataset:
         """
 
         return datetime.fromtimestamp(int(self.properties["creation"]["value"]), tz=UTC)
-
-    @cached_property
-    def type(self) -> str:
-        """
-        Gets the type of the dataset.
-
-        :return: The type.
-        """
-
-        return self.properties["type"]["value"]
-
-    def children(self) -> Generator[ZFSDataset]:
-        """
-        Gets a generator for all children underneath this dataset.
-
-        :return: The children.
-        """
-
-        for child_name in ZFS.list_children(self.name).keys():
-            yield ZFSDataset(child_name, self)
 
 
 class IQN:
@@ -1203,36 +1174,42 @@ class Program:
         :return: The iSCSI-enabled ZFS volumes, if any.
         """
 
-        def _get_parented_iscsi_volumes(parent: ZFSDataset) -> list[ZFSiSCSIVolume]:
-            """
-            Recursively searches the given ZFS dataset for iSCSI-enabled ZFS volumes,
-            loading their desired
-            configuration into usable objects.
+        logging.debug(f"scanning {pool_name} for iSCSI-enabled volumes")
+        # fetch the properties of the pool and everything beneath it in a single query,
+        # caching it for future use
 
-            :param parent: The ZFS dataset to scan.
-            :return: The iSCSI-enabled ZFS volumes, if any.
-            """
-            logging.debug(f"scanning {parent} for iSCSI-enabled volumes")
+        datasets = {
+            name: ZFSDataset(name, properties)
+            for name, properties in ZFS.get_recursive_properties(pool_name).items()
+        }
 
-            volumes: list[ZFSiSCSIVolume] = []
+        # wire up the parent links from the dataset names so that each volume can
+        # reach its pool's properties
+        for name, dataset in datasets.items():
+            parent_name, _, _ = name.rpartition("/")
+            if not parent_name:
+                continue
 
-            for dataset in parent.children():
-                if dataset.type != "volume":
-                    volumes.extend(_get_parented_iscsi_volumes(dataset))
-                    continue
+            if parent_name not in datasets:
+                raise ValueError(
+                    f"parent dataset {parent_name!r} of {name!r} not found in cache"
+                )
 
-                iscsi_share = dataset.properties.get("iscsi:share", {}).get("value")
+            dataset.parent = datasets[parent_name]
 
-                if not iscsi_share:
-                    continue
+        volumes = []
+        for dataset in datasets.values():
+            if dataset.properties.get("type", {}).get("value") != "volume":
+                continue
 
-                logging.debug(f"found iSCSI configuration for {dataset.name}")
-                volumes.append(ZFSiSCSIVolume(dataset, iscsi_share == "on"))
+            iscsi_share = dataset.properties.get("iscsi:share", {}).get("value")
+            if not iscsi_share:
+                continue
 
-            return volumes
+            logging.debug(f"found iSCSI configuration for {dataset.name}")
+            volumes.append(ZFSiSCSIVolume(dataset, iscsi_share == "on"))
 
-        root = ZFSDataset(pool_name)
-        return _get_parented_iscsi_volumes(root)
+        return volumes
 
 
 def activate(args: Namespace) -> int:
