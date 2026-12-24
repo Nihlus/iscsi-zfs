@@ -673,19 +673,26 @@ class Program:
             logging.info(f"scanning for iSCSI configuration on {pool_or_dataset_name}")
 
             # pick out the enabled volumes only, ignoring the rest
-            iscsi_volumes = [volume for volume in self._get_zfs_iscsi_volumes(pool_name)
-                             if volume.enabled]
+            all_volumes = self._get_zfs_iscsi_volumes(pool_name)
+            iscsi_volumes = [volume for volume in all_volumes if volume.enabled]
 
             if dataset_name:
                 # determine the iqn
                 dataset_volume = next(
-                    (volume for volume in iscsi_volumes if
+                    (volume for volume in all_volumes if
                      volume.volume.name == dataset_name),
                     None
                 )
 
                 if not dataset_volume:
                     logging.error(f"dataset {dataset_name} not found")
+                    return 1
+
+                if not dataset_volume.enabled:
+                    logging.error(
+                        f"dataset {dataset_name} is not configured for iSCSI"
+                    )
+
                     return 1
 
                 dataset_iqn = dataset_volume.target_iqn
