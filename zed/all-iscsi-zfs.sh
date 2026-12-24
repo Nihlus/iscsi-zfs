@@ -26,9 +26,15 @@ case "${ZEVENT_CLASS}" in
     ACTION=(/usr/bin/iscsi-zfs activate "${ZEVENT_POOL}")
     ;;
   sysevent.fs.zfs.history_event)
-    if [[ "${ZEVENT_HISTORY_INTERNAL_NAME}" == "set" ]] && [[ "${ZEVENT_HISTORY_INTERNAL_STR}" =~ "iscsi:" ]]; then
-      ACTION=(/usr/bin/iscsi-zfs reload "${ZEVENT_HISTORY_DSNAME}")
-    fi
+    case "${ZEVENT_HISTORY_INTERNAL_NAME}" in
+      set|inherit)
+      if [[ "${ZEVENT_HISTORY_INTERNAL_STR}" =~ "iscsi:" ]]; then
+        ACTION=(/usr/bin/iscsi-zfs reload "${ZEVENT_HISTORY_DSNAME}")
+      fi
+      ;;
+      *)
+      ;;
+    esac
     ;;
   *)
     ;;
