@@ -31,7 +31,7 @@ All properties are grouped under the `iscsi` ZFS property module.
    A path to a file with the username and password to use for CHAP authentication. Required if `iscsi:chap` is `on`.
    Defaults to `/etc/iscsi-zfs/chap.conf`.
 * `iscsi:portals` (str):
-   A semicolon-separated list of network portals in `address:port` format. Defaults to `0.0.0.0:3260`.
+   A semicolon-separated list of network portals in `address:port` format. IPv6 addresses must be enclosed in brackets, such as `[::1]:3260`. Defaults to `0.0.0.0:3260`.
 
 ## NAME SLUGS
 Generally, if you do not specify an explicit value for names, one will be
