@@ -1240,10 +1240,15 @@ class Program:
 
             iscsi_volume.iscsi_lun = managed_lun
 
-            # initiators with an ACL can only see the LUNs that are mapped to it
-            for acl in managed_tpg.node_acls:
-                if managed_lun not in [mapped.tpg_lun for mapped in acl.mapped_luns]:
-                    acl.mapped_lun(managed_lun.lun, managed_lun)
+        # initiators with an ACL can only see the LUNs that are mapped to it
+        for acl in managed_tpg.node_acls:
+            mapped_luns = {
+                mapped.mapped_lun for mapped in acl.mapped_luns
+            }
+
+            for iscsi_volume in volumes:
+                if iscsi_volume.lun not in mapped_luns:
+                    acl.mapped_lun(iscsi_volume.lun, iscsi_volume.iscsi_lun)
 
         # don't let initiators log in until everything is in place. Otherwise, they may
         # see missing LUNs and fail their outstanding I/O.
