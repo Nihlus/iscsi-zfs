@@ -61,6 +61,11 @@ unit can be used as a systemd-based
 adapter for iSCSI-enabled pools when integration with other units or systems
 such as pacemaker is desired.
 
+On Debian, mask `rtslib-fb-targetctl.service` with
+`systemctl mask rtslib-fb-targetctl.service`. Stopping it removes all iSCSI 
+targets on the system, including the ones created by iscsi-zfs, and updating the
+package it belongs to restarts it. 
+
 ## EXIT STATUS
 0 on success; otherwise, a nonzero value. Error information is printed to
 standard output.
