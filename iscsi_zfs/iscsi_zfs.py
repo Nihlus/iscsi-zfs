@@ -673,6 +673,13 @@ class Program:
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
             volumes = self._get_zfs_iscsi_volumes(pool_name)
 
+            # bail out if we're targeting a single dataset that isn't configured
+            if any(
+                volume.volume.name == dataset_name and not volume.enabled for volume
+                in volumes
+            ):
+                raise ValueError(f"dataset {dataset_name} is not configured for iSCSI")
+
             self._activate(pool_name, dataset_name, volumes)
             return 0
         except Exception as e:
@@ -695,7 +702,6 @@ class Program:
 
         :param pool_name: The name of the pool to operate on.
         :param dataset_name: The name of the dataset to operate on, if any.
-        :return: The return code of the program.
         """
 
         name = dataset_name if dataset_name else pool_name
@@ -713,20 +719,17 @@ class Program:
             )
 
             if not dataset_volume:
-                logging.error(f"dataset {dataset_name} not found")
-                raise ValueError
-
-            if not dataset_volume.enabled:
-                logging.error(
-                    f"dataset {dataset_name} is not configured for iSCSI"
-                )
-                raise ValueError
+                raise ValueError(f"dataset {dataset_name} not found")
 
             dataset_iqn = dataset_volume.target_iqn
 
             # find all volumes that belong to the iqn
             enabled_volumes = [volume for volume in enabled_volumes if
                                volume.target_iqn == dataset_iqn]
+
+        # no volumes? nothing to do
+        if len(enabled_volumes) <= 0:
+            return
 
         self._configure_targets(enabled_volumes)
 
@@ -770,7 +773,6 @@ class Program:
 
         :param pool_name: The name of the pool to operate on.
         :param dataset_name: The name of the dataset to operate on, if any.
-        :return: The return code of the program.
         """
 
         name = dataset_name if dataset_name else pool_name
@@ -804,14 +806,7 @@ class Program:
             )
 
             if not dataset_volume:
-                logging.error(f"dataset {dataset_name} not found")
-                raise ValueError
-
-            if not dataset_volume.enabled:
-                logging.error(
-                    f"dataset {dataset_name} is not configured for iSCSI"
-                )
-                raise ValueError
+                raise ValueError(f"dataset {dataset_name} not found")
 
             target_iqn = dataset_volume.target_iqn
 
@@ -822,10 +817,13 @@ class Program:
             )
 
             if not dataset_target:
-                logging.error(f"dataset {dataset_name} not found")
-                raise ValueError
+                raise ValueError(f"dataset {dataset_name} not found")
 
             targets = [dataset_target]
+
+        # no targets? nothing to do
+        if len(targets) <= 0:
+            return
 
         self._remove_targets(targets, "deactivating")
 
@@ -1218,15 +1216,15 @@ class Program:
     @staticmethod
     def _get_zfs_iscsi_volumes(pool_name: str) -> list[ZFSiSCSIVolume]:
         """
-        Recursively searches the named ZFS pool for iSCSI-enabled ZFS volumes,
-        loading their desired configuration into
-        usable objects.
+        Recursively searches the named ZFS pool for ZFS volumes,
+        loading their desired iSCSI configuration into usable objects. Volumes that
+        aren't shared are marked as disabled.
 
         :param pool_name: The name of the ZFS pool to scan.
-        :return: The iSCSI-enabled ZFS volumes, if any.
+        :return: The ZFS volumes, if any.
         """
 
-        logging.debug(f"scanning {pool_name} for iSCSI-enabled volumes")
+        logging.debug(f"scanning {pool_name} for volumes")
         # fetch the properties of the pool and everything beneath it in a single query,
         # caching it for future use
 
@@ -1254,11 +1252,10 @@ class Program:
             if dataset.properties.get("type", {}).get("value") != "volume":
                 continue
 
+            # volumes without the property are still included, since they might have
+            # been iSCSI volumes in the past and would have a target from before it was
+            # unset
             iscsi_share = dataset.properties.get("iscsi:share", {}).get("value")
-            if not iscsi_share:
-                continue
-
-            logging.debug(f"found iSCSI configuration for {dataset.name}")
             volumes.append(ZFSiSCSIVolume(dataset, iscsi_share == "on"))
 
         return volumes
