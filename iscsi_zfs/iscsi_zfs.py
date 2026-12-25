@@ -24,7 +24,7 @@ from typing import Iterator, Tuple, Iterable, Any
 import coloredlogs
 from filelock import FileLock, Timeout
 from rtslib import NetworkPortal
-from rtslib_fb import RTSRoot, BlockStorageObject, Target, LUN, TPG
+from rtslib_fb import RTSRoot, BlockStorageObject, Target, LUN, TPG, RTSLibError
 from rtslib_fb.fabric import ISCSIFabricModule
 from rtslib_fb.utils import normalize_wwn
 from slugify import slugify
@@ -274,7 +274,7 @@ class IQN:
         valid as part of an IQN.
         """
 
-        selector_parts = value.split(":", maxsplit=2)
+        selector_parts = value.split(":", maxsplit=1)
         if len(selector_parts) != 2:
             raise ValueError
 
@@ -379,10 +379,8 @@ class ZFSiSCSIVolume:
         :raise ValueError: Raised when the target is not a valid IQN.
         """
 
-        # ignore the property on disabled volumes so that an invalid value can't
-        # prevent them from being deactivated
         explicit_target = self.volume.properties.get("iscsi:target", {}).get("value")
-        if not explicit_target or not self.enabled:
+        if not explicit_target:
             return self._default_target_name
 
         return IQN.parse(normalize_wwn(("iqn",), explicit_target)[0])
@@ -602,7 +600,17 @@ class ZFSiSCSIVolume:
         node_name = '.'.join(reversed(node_name.split('.')))
 
         volume_slug = slugify(self.volume.name)
-        return IQN(year, month, node_name, "zfs-" + volume_slug)
+        iqn = IQN(year, month, node_name, "zfs-" + volume_slug)
+
+        try:
+            # we have to reparse the IQN here because the constructor doesn't check
+            # the unique name
+            return IQN.parse(normalize_wwn(("iqn",), str(iqn))[0])
+        except RTSLibError as e:
+            raise ValueError(
+                f"{iqn} is not a valid default target name (either "
+                f"set iscsi:target or use a fully qualified hostname)"
+            ) from e
 
 
 class CHAPCredentials:
@@ -866,16 +874,20 @@ class Program:
         :raise ValueError: Raised when there are no matching volumes.
         """
 
-        target_iqns = {
-            target_iqn for volume in volumes
-            if f"{volume.volume.name}/".startswith(f"{dataset_name}/")
-            for target_iqn in (str(volume.target_iqn), *volume.current_target_iqns)
-        }
+        volumes = [
+            volume for volume in volumes if
+            f"{volume.volume.name}/".startswith(f"{dataset_name}/")
+        ]
 
-        if not target_iqns:
+        if not volumes:
             raise ValueError(f"no volumes found for dataset {dataset_name}")
 
-        return target_iqns
+        # disabled volumes shouldn't have a target, so only their current ones matter
+        target_iqns = {
+            str(volume.target_iqn) for volume in volumes if volume.enabled
+        }
+
+        return target_iqns.union(*(volume.current_target_iqns for volume in volumes))
 
     def _restore_config(self, config: dict[str, Any]) -> None:
         """
