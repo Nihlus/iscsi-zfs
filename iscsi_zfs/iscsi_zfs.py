@@ -308,6 +308,8 @@ class ZFSiSCSIVolume:
     :ivar iscsi_lun: The iSCSI Logical Unit to which the volume belongs.
     :ivar iscsi_tpg: The iSCSI Target Portal Group to which the volume's LUN belongs.
     :ivar iscsi_portals: The iSCSI Network Portals to which the volume's LUN belongs.
+    :ivar current_target_iqns: The IQNs of the targets that exported the volume at the
+    time of the scan.
     """
 
     def __init__(self, volume: ZFSDataset, enabled: bool):
@@ -325,6 +327,7 @@ class ZFSiSCSIVolume:
         self.iscsi_lun: LUN | None = None
         self.iscsi_tpg: TPG | None = None
         self.iscsi_portals: list[NetworkPortal] | None = None
+        self.current_target_iqns: set[str] = set()
 
     def __str__(self) -> str:
         """
@@ -675,8 +678,8 @@ class Program:
 
             # bail out if we're targeting a single dataset that isn't configured
             if any(
-                volume.volume.name == dataset_name and not volume.enabled for volume
-                in volumes
+                    volume.volume.name == dataset_name and not volume.enabled for volume
+                    in volumes
             ):
                 raise ValueError(f"dataset {dataset_name} is not configured for iSCSI")
 
@@ -740,7 +743,9 @@ class Program:
             parts = pool_or_dataset_name.split('/')
             pool_name = parts[0]
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
-            volumes = self._get_zfs_iscsi_volumes(pool_name)
+
+            # a whole pool can be deactivated even if it's already been exported
+            volumes = self._get_zfs_iscsi_volumes(pool_name) if dataset_name else []
 
             self._deactivate(pool_name, dataset_name, volumes)
             return 0
@@ -768,23 +773,7 @@ class Program:
         name = dataset_name if dataset_name else pool_name
         logging.info(f"deactivating iSCSI configuration on {name}")
 
-        # work out which targets this pool ought to have based on its current
-        # iSCSI-enabled targets
-        expected_target_names = {
-            volume.target_iqn.unique_name for volume in volumes
-        }
-
-        # only remove targets that correspond to a dataset in this pool. Anything
-        # else matching the pool's naming pattern is left alone.
-        targets = []
-        for target in self._get_managed_targets(pool_name):
-            if IQN.parse(target.wwn).unique_name in expected_target_names:
-                targets.append(target)
-            else:
-                logging.warning(
-                    f"target {target.wwn} has no corresponding iSCSI dataset in "
-                    f"pool {pool_name} - ignoring"
-                )
+        targets = list(self._get_managed_targets(pool_name))
 
         # reduce to just the named target if one is specified.
         if dataset_name:
@@ -813,8 +802,9 @@ class Program:
         """
 
         target_iqns = {
-            str(volume.target_iqn) for volume in volumes
+            target_iqn for volume in volumes
             if f"{volume.volume.name}/".startswith(f"{dataset_name}/")
+            for target_iqn in (str(volume.target_iqn), *volume.current_target_iqns)
         }
 
         if not target_iqns:
@@ -1186,30 +1176,36 @@ class Program:
     def _get_managed_targets(self, pool_name: str) -> Iterator[Target]:
         """
         Gets an iterator over existing targets which are managed by this program.
-        Targets with a wwn that is not a valid IQN are skipped.
+        Targets are identified by their backstore, since their names may not match the
+        volumes they export.
 
         :return: The targets.
         """
 
-        target_prefix = slugify(f"zfs-{pool_name}")
+        device_prefix = f"/dev/zvol/{pool_name}/"
 
         def _managed_targets() -> Iterator[Target]:
-            for target in self._rts_root.targets:
-                try:
-                    unique_name = IQN.parse(target.wwn).unique_name
-                except ValueError:
+            for target in self._iscsi_module.targets:
+                managed = [
+                    lun.storage_object.name.startswith("iscsi-zfs:") and
+                    lun.storage_object.udev_path.startswith(device_prefix)
+                    for tpg in target.tpgs for lun in tpg.luns
+                ]
+
+                if any(managed) and not all(managed):
                     logging.warning(
-                        f"target {target.wwn} is not a valid IQN - skipping"
+                        f"target {target.wwn} has LUNs from outside {pool_name} - "
+                        f"skipping"
                     )
+
                     continue
 
-                if unique_name.startswith(target_prefix + "-"):
+                if any(managed):
                     yield target
 
         return _managed_targets()
 
-    @staticmethod
-    def _get_zfs_iscsi_volumes(pool_name: str) -> list[ZFSiSCSIVolume]:
+    def _get_zfs_iscsi_volumes(self, pool_name: str) -> list[ZFSiSCSIVolume]:
         """
         Recursively searches the named ZFS pool for ZFS volumes,
         loading their desired iSCSI configuration into usable objects. Volumes that
@@ -1252,6 +1248,17 @@ class Program:
             # unset
             iscsi_share = dataset.properties.get("iscsi:share", {}).get("value")
             volumes.append(ZFSiSCSIVolume(dataset, iscsi_share == "on"))
+
+        # a volume may still be exported by another target if it's been renamed or if
+        # iscsi:target has changed
+        for target in self._get_managed_targets(pool_name):
+            wwns = {
+                lun.storage_object.wwn for tpg in target.tpgs for lun in tpg.luns
+            }
+
+            for volume in volumes:
+                if volume.wwn in wwns:
+                    volume.current_target_iqns.add(target.wwn)
 
         return volumes
 
