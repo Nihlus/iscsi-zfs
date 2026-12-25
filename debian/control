@@ -1,7 +1,7 @@
 Source: iscsi-zfs
 Section: contrib/python
 Priority: optional
-Maintainer: Jarl Gullberg <jarl.gullberg@gmail.com>
+Maintainer: Jarl Gullberg <jarl.gullberg@visar-systems.com>
 Build-Depends:
  debhelper-compat (= 13),
  dh-python,
