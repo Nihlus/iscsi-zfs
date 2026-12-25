@@ -111,7 +111,9 @@ class ZFS:
         sourced from (local, inherited, or
         default).
         """
-        data = ZFS._run_zfs_command(["get", "-r", "-t", "filesystem,volume", "all", pool_name])
+        data = ZFS._run_zfs_command(
+            ["get", "-r", "-t", "filesystem,volume", "all", pool_name]
+        )
 
         properties = {
             name: entry.get("properties", {})
@@ -126,7 +128,12 @@ class ZFSDataset:
     Represents a simple wrapper around a ZFS dataset.
     """
 
-    def __init__(self, name: str, properties: dict[str, dict[str, Any]], parent: ZFSDataset | None = None):
+    def __init__(
+            self,
+            name: str,
+            properties: dict[str, dict[str, Any]],
+            parent: ZFSDataset | None = None
+    ):
         """
         Initializes a new instance of the ZFSDataset class.
 
@@ -628,15 +635,23 @@ class Program:
         # any reason
         current_config = self._rts_root.dump()
 
-        return_code = self._deactivate(pool_or_dataset_name, current_config)
-        if return_code:
-            return return_code
+        try:
+            parts = pool_or_dataset_name.split('/')
+            pool_name = parts[0]
+            dataset_name = pool_or_dataset_name if len(parts) > 1 else None
 
-        return_code = self._activate(pool_or_dataset_name, current_config)
-        if return_code:
-            return return_code
+            volumes = self._get_zfs_iscsi_volumes(pool_name)
 
-        return 0
+            self._deactivate(pool_name, dataset_name, volumes)
+            self._activate(pool_name, dataset_name, volumes)
+
+            return 0
+        except Exception as e:
+            logging.exception(e)
+
+            # oops, unexpected failure - restore the previous config
+            self._restore_config(current_config)
+            return 1
 
     def activate(self, pool_or_dataset_name: str) -> int:
         """
@@ -652,56 +667,14 @@ class Program:
         # any reason
         current_config = self._rts_root.dump()
 
-        return self._activate(pool_or_dataset_name, current_config)
-
-    def _activate(self, pool_or_dataset_name: str, current_config: dict[str, Any]) -> int:
-        """
-        Activates ZFS-based iSCSI configuration, creating, updating, or deleting
-        targets and backstores as
-        required.
-
-        :param pool_or_dataset_name: The name of the pool or dataset to operate on.
-        :param current_config: The configuration snapshot to restore on failure.
-        :return: The return code of the program.
-        """
-
         try:
             parts = pool_or_dataset_name.split('/')
             pool_name = parts[0]
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
+            volumes = self._get_zfs_iscsi_volumes(pool_name)
 
-            logging.info(f"scanning for iSCSI configuration on {pool_or_dataset_name}")
-
-            # pick out the enabled volumes only, ignoring the rest
-            all_volumes = self._get_zfs_iscsi_volumes(pool_name)
-            iscsi_volumes = [volume for volume in all_volumes if volume.enabled]
-
-            if dataset_name:
-                # determine the iqn
-                dataset_volume = next(
-                    (volume for volume in all_volumes if
-                     volume.volume.name == dataset_name),
-                    None
-                )
-
-                if not dataset_volume:
-                    logging.error(f"dataset {dataset_name} not found")
-                    return 1
-
-                if not dataset_volume.enabled:
-                    logging.error(
-                        f"dataset {dataset_name} is not configured for iSCSI"
-                    )
-
-                    return 1
-
-                dataset_iqn = dataset_volume.target_iqn
-
-                # find all volumes that belong to the iqn
-                iscsi_volumes = [volume for volume in iscsi_volumes if
-                                 volume.target_iqn == dataset_iqn]
-
-            self._configure_targets(iscsi_volumes)
+            self._activate(pool_name, dataset_name, volumes)
+            return 0
         except Exception as e:
             logging.exception(e)
 
@@ -709,7 +682,53 @@ class Program:
             self._restore_config(current_config)
             return 1
 
-        return 0
+    def _activate(
+            self,
+            pool_name: str,
+            dataset_name: str | None,
+            volumes: list[ZFSiSCSIVolume]
+    ) -> None:
+        """
+        Activates ZFS-based iSCSI configuration, creating, updating, or deleting
+        targets and backstores as
+        required.
+
+        :param pool_name: The name of the pool to operate on.
+        :param dataset_name: The name of the dataset to operate on, if any.
+        :return: The return code of the program.
+        """
+
+        name = dataset_name if dataset_name else pool_name
+        logging.info(f"scanning for iSCSI configuration on {name}")
+
+        # pick out the enabled volumes only, ignoring the rest
+        enabled_volumes = [volume for volume in volumes if volume.enabled]
+
+        if dataset_name:
+            # determine the iqn
+            dataset_volume = next(
+                (volume for volume in volumes if
+                 volume.volume.name == dataset_name),
+                None
+            )
+
+            if not dataset_volume:
+                logging.error(f"dataset {dataset_name} not found")
+                raise ValueError
+
+            if not dataset_volume.enabled:
+                logging.error(
+                    f"dataset {dataset_name} is not configured for iSCSI"
+                )
+                raise ValueError
+
+            dataset_iqn = dataset_volume.target_iqn
+
+            # find all volumes that belong to the iqn
+            enabled_volumes = [volume for volume in enabled_volumes if
+                               volume.target_iqn == dataset_iqn]
+
+        self._configure_targets(enabled_volumes)
 
     def deactivate(self, pool_or_dataset_name: str) -> int:
         """
@@ -724,71 +743,14 @@ class Program:
         # any reason
         current_config = self._rts_root.dump()
 
-        return self._deactivate(pool_or_dataset_name, current_config)
-
-    def _deactivate(self, pool_or_dataset_name: str, current_config: dict[str, Any]) -> int:
-        """
-        Deactivates ZFS-based iSCSI targets and backstores, removing them from the
-        configuration.
-
-        :param pool_or_dataset_name: The name of the pool or dataset to operate on.
-        :param current_config: The configuration snapshot to restore on failure.
-        :return: The return code of the program.
-        """
-
         try:
             parts = pool_or_dataset_name.split('/')
             pool_name = parts[0]
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
+            volumes = self._get_zfs_iscsi_volumes(pool_name)
 
-            logging.info(f"deactivating iSCSI configuration on {pool_or_dataset_name}")
-
-            # work out which targets this pool ought to have based on its current
-            # iSCSI-enabled targets
-            iscsi_volumes = self._get_zfs_iscsi_volumes(pool_name)
-            expected_target_names = {
-                volume.target_iqn.unique_name for volume in iscsi_volumes
-            }
-
-            # only remove targets that correspond to a dataset in this pool. Anything
-            # else matching the pool's naming pattern is left alone.
-            targets = []
-            for target in self._get_managed_targets(pool_name):
-                if IQN.parse(target.wwn).unique_name in expected_target_names:
-                    targets.append(target)
-                else:
-                    logging.warning(
-                        f"target {target.wwn} has no corresponding iSCSI dataset in "
-                        f"pool {pool_name} - ignoring"
-                    )
-
-            # reduce to just the named target if one is specified.
-            if dataset_name:
-                # determine target name of the dataset
-                dataset_volume = next(
-                    (volume for volume in iscsi_volumes if
-                     volume.volume.name == dataset_name),
-                    None
-                )
-
-                if not dataset_volume:
-                    logging.error(f"dataset {dataset_name} not found")
-                    return 1
-
-                target_iqn = dataset_volume.target_iqn
-
-                dataset_target = next(
-                    (target for target in targets if target.wwn == str(target_iqn)),
-                    None
-                )
-
-                if not dataset_target:
-                    logging.info(f"target {target_iqn} not found; nothing to do")
-                    return 0
-
-                targets = [dataset_target]
-
-            self._remove_targets(targets, "deactivating")
+            self._deactivate(pool_name, dataset_name, volumes)
+            return 0
         except Exception as e:
             logging.exception(e)
 
@@ -796,7 +758,76 @@ class Program:
             self._restore_config(current_config)
             return 1
 
-        return 0
+    def _deactivate(
+            self,
+            pool_name: str,
+            dataset_name: str | None,
+            volumes: list[ZFSiSCSIVolume]
+    ) -> None:
+        """
+        Deactivates ZFS-based iSCSI targets and backstores, removing them from the
+        configuration.
+
+        :param pool_name: The name of the pool to operate on.
+        :param dataset_name: The name of the dataset to operate on, if any.
+        :return: The return code of the program.
+        """
+
+        name = dataset_name if dataset_name else pool_name
+        logging.info(f"deactivating iSCSI configuration on {name}")
+
+        # work out which targets this pool ought to have based on its current
+        # iSCSI-enabled targets
+        expected_target_names = {
+            volume.target_iqn.unique_name for volume in volumes
+        }
+
+        # only remove targets that correspond to a dataset in this pool. Anything
+        # else matching the pool's naming pattern is left alone.
+        targets = []
+        for target in self._get_managed_targets(pool_name):
+            if IQN.parse(target.wwn).unique_name in expected_target_names:
+                targets.append(target)
+            else:
+                logging.warning(
+                    f"target {target.wwn} has no corresponding iSCSI dataset in "
+                    f"pool {pool_name} - ignoring"
+                )
+
+        # reduce to just the named target if one is specified.
+        if dataset_name:
+            # determine the iqn
+            dataset_volume = next(
+                (volume for volume in volumes if
+                 volume.volume.name == dataset_name),
+                None
+            )
+
+            if not dataset_volume:
+                logging.error(f"dataset {dataset_name} not found")
+                raise ValueError
+
+            if not dataset_volume.enabled:
+                logging.error(
+                    f"dataset {dataset_name} is not configured for iSCSI"
+                )
+                raise ValueError
+
+            target_iqn = dataset_volume.target_iqn
+
+            # find the target that belongs to the IQN
+            dataset_target = next(
+                (target for target in targets if target.wwn == str(target_iqn)),
+                None
+            )
+
+            if not dataset_target:
+                logging.error(f"dataset {dataset_name} not found")
+                raise ValueError
+
+            targets = [dataset_target]
+
+        self._remove_targets(targets, "deactivating")
 
     def _restore_config(self, config: dict[str, Any]) -> None:
         """
