@@ -1200,22 +1200,18 @@ class Program:
         _ = [acl.delete() for acl in managed_tpg.node_acls if acl.node_wwn not in acls]
 
         # configure portal authentication
-        use_chap = any([volume.use_chap for volume in volumes])
-        managed_tpg.set_attribute("authentication", str(1 if use_chap else 0))
+        chap_volume = next((volume for volume in volumes if volume.use_chap), None)
+        managed_tpg.set_attribute("authentication", str(1 if chap_volume else 0))
 
-        credentials_path = next((volume.chap_credentials for volume in volumes), None)
-        if use_chap:
-            if credentials_path.exists():
-                credentials = self._get_chap_credentials(credentials_path)
-                managed_tpg.chap_userid = credentials.username
-                managed_tpg.chap_password = credentials.password
+        if chap_volume:
+            credentials = self._get_chap_credentials(chap_volume.chap_credentials)
+            managed_tpg.chap_userid = credentials.username
+            managed_tpg.chap_password = credentials.password
 
-                # initiators with an ACL use its credentials instead of the TPG's
-                for acl in managed_tpg.node_acls:
-                    acl.chap_userid = credentials.username
-                    acl.chap_password = credentials.password
-            else:
-                logging.warning("No CHAP credentials available")
+            # initiators with an ACL use its credentials instead of the TPG's
+            for acl in managed_tpg.node_acls:
+                acl.chap_userid = credentials.username
+                acl.chap_password = credentials.password
 
         for iscsi_volume in volumes:
             iscsi_volume.iscsi_target = managed_target
@@ -1260,6 +1256,7 @@ class Program:
         """
 
         volumes_by_lun: dict[tuple[str, int], ZFSiSCSIVolume] = {}
+        chap_volumes: dict[str, ZFSiSCSIVolume] = {}
         for volume in volumes:
             if not volume.enabled:
                 # we skip disabled volumes so they don't bring down the entire
@@ -1267,8 +1264,23 @@ class Program:
                 continue
 
             volume.validate()
-            if volume.use_chap and volume.chap_credentials.exists():
+            if volume.use_chap:
+                if not volume.chap_credentials.exists():
+                    raise ValueError(
+                        f"{volume} uses CHAP, but {volume.chap_credentials} doesn't "
+                        f"exist"
+                    )
+
                 self._get_chap_credentials(volume.chap_credentials)
+
+                # a target can only have one set of CHAP credentials, so different
+                # settings for volumes in one target is invalid
+                chap_volume = chap_volumes.setdefault(str(volume.target_iqn), volume)
+                if chap_volume.chap_credentials != volume.chap_credentials:
+                    raise ValueError(
+                        f"{volume} and {chap_volume} use different CHAP credentials "
+                        f"on the same target ({volume.target_iqn})"
+                    )
 
             target_lun = (str(volume.target_iqn), volume.lun)
             other_volume = volumes_by_lun.setdefault(target_lun, volume)
