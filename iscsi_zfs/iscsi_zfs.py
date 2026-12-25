@@ -1247,6 +1247,7 @@ class Program:
         :raise ValueError: Raised when a volume has invalid configuration.
         """
 
+        volumes_by_lun: dict[tuple[str, int], ZFSiSCSIVolume] = {}
         for volume in volumes:
             if not volume.enabled:
                 # we skip disabled volumes so they don't bring down the entire
@@ -1256,6 +1257,14 @@ class Program:
             volume.validate()
             if volume.use_chap and volume.chap_credentials.exists():
                 self._get_chap_credentials(volume.chap_credentials)
+
+            target_lun = (str(volume.target_iqn), volume.lun)
+            other_volume = volumes_by_lun.setdefault(target_lun, volume)
+            if other_volume is not volume:
+                raise ValueError(
+                    f"{volume} and {other_volume} both use LUN {volume.lun} on "
+                    f"{volume.target_iqn}"
+                )
 
     def _get_chap_credentials(self, path: Path) -> CHAPCredentials:
         """

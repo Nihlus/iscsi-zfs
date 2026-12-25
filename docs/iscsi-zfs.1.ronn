@@ -22,7 +22,7 @@ All properties are grouped under the `iscsi` ZFS property module.
 * `iscsi:target` (str):
    The name of the iSCSI target to associate the volume with. Defaults to `iqn.YYYY-MM.<reverse-hostname>:zfs-`[`name-slug`][NAME SLUGS].
 * `iscsi:lun` (int):
-   The ID of the LUN to attach the volume as. If the ID is already taken, the next free ID is used instead. Defaults to `0`.
+   The ID of the LUN to attach the volume as. Must be unique within the target. Defaults to `0`.
 * `iscsi:acls` (str):
    A semicolon-separated list of ACL entries to add to the target.
 * `iscsi:chap` (bool):
