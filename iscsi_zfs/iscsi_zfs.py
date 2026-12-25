@@ -711,21 +711,11 @@ class Program:
         enabled_volumes = [volume for volume in volumes if volume.enabled]
 
         if dataset_name:
-            # determine the iqn
-            dataset_volume = next(
-                (volume for volume in volumes if
-                 volume.volume.name == dataset_name),
-                None
-            )
+            target_iqns = self._get_target_iqns(dataset_name, volumes)
 
-            if not dataset_volume:
-                raise ValueError(f"dataset {dataset_name} not found")
-
-            dataset_iqn = dataset_volume.target_iqn
-
-            # find all volumes that belong to the iqn
+            # find all volumes that belong to the iqns
             enabled_volumes = [volume for volume in enabled_volumes if
-                               volume.target_iqn == dataset_iqn]
+                               str(volume.target_iqn) in target_iqns]
 
         # no volumes? nothing to do
         if len(enabled_volumes) <= 0:
@@ -798,26 +788,39 @@ class Program:
 
         # reduce to just the named target if one is specified.
         if dataset_name:
-            # determine the iqn
-            dataset_volume = next(
-                (volume for volume in volumes if
-                 volume.volume.name == dataset_name),
-                None
-            )
-
-            if not dataset_volume:
-                raise ValueError(f"dataset {dataset_name} not found")
-
-            target_iqn = dataset_volume.target_iqn
+            target_iqns = self._get_target_iqns(dataset_name, volumes)
 
             # look up all the targets the dataset belongs to
-            targets = [target for target in targets if target.wwn == str(target_iqn)]
+            targets = [target for target in targets if str(target.wwn) in target_iqns]
 
         # no targets? nothing to do
         if len(targets) <= 0:
             return
 
         self._remove_targets(targets, "deactivating")
+
+    @staticmethod
+    def _get_target_iqns(dataset_name: str, volumes: list[ZFSiSCSIVolume]) -> set[str]:
+        """
+        Gets the IQNs of all targets used by the given dataset. If the dataset is a
+        filesystem, the targets of all volumes beneath it are included, since they
+        may inherit its properties.
+
+        :param dataset_name: The name of the dataset.
+        :param volumes: The volumes in the pool.
+        :return: The IQNs.
+        :raise ValueError: Raised when there are no matching volumes.
+        """
+
+        target_iqns = {
+            str(volume.target_iqn) for volume in volumes
+            if f"{volume.volume.name}/".startswith(f"{dataset_name}/")
+        }
+
+        if not target_iqns:
+            raise ValueError(f"no volumes found for dataset {dataset_name}")
+
+        return target_iqns
 
     def _restore_config(self, config: dict[str, Any]) -> None:
         """
