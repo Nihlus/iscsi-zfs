@@ -31,6 +31,9 @@ from rtslib_fb.utils import normalize_wwn
 from slugify import slugify
 
 
+RUNTIME_DIR = Path("/run/iscsi-zfs")
+
+
 class ZFSCommandError(subprocess.CalledProcessError):
     """
     Raised when a ZFS-related command exits with a non-zero status.
@@ -699,6 +702,9 @@ class Program:
         failure in either phase restores the configuration to how it was before the
         reload started.
 
+        Reloading a deactivated pool does nothing. Otherwise, a late property change
+        could export its volumes again while the pool itself is being exported.
+
         :param pool_or_dataset_name: The name of the pool or dataset to operate on.
         :return: The return code of the program.
         """
@@ -711,6 +717,10 @@ class Program:
             parts = pool_or_dataset_name.split('/')
             pool_name = parts[0]
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
+
+            if (RUNTIME_DIR / "inactive" / pool_name).exists():
+                logging.info(f"{pool_name} is deactivated; skipping reload")
+                return 0
 
             volumes = self._get_zfs_iscsi_volumes(pool_name)
             self._validate_volumes(volumes)
@@ -758,6 +768,8 @@ class Program:
                 raise ValueError(f"dataset {dataset_name} is not configured for iSCSI")
 
             self._activate(pool_name, dataset_name, volumes)
+            (RUNTIME_DIR / "inactive" / pool_name).unlink(missing_ok=True)
+
             return 0
         except Exception as e:
             logging.exception(e)
@@ -824,6 +836,12 @@ class Program:
             volumes = self._get_zfs_iscsi_volumes(pool_name) if dataset_name else []
 
             self._deactivate(pool_name, dataset_name, volumes)
+
+            if not dataset_name:
+                marker = RUNTIME_DIR / "inactive" / pool_name
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+
             return 0
         except Exception as e:
             logging.exception(e)
