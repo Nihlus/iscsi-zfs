@@ -11,6 +11,7 @@ import stat
 import sys
 import json
 import subprocess
+import time
 
 from argparse import ArgumentParser, Namespace
 from datetime import datetime, UTC
@@ -713,6 +714,7 @@ class Program:
 
             volumes = self._get_zfs_iscsi_volumes(pool_name)
             self._validate_volumes(volumes)
+            self._wait_for_devices(volumes)
 
             self._deactivate(pool_name, dataset_name, volumes)
             self._activate(pool_name, dataset_name, volumes)
@@ -746,6 +748,7 @@ class Program:
             volumes = self._get_zfs_iscsi_volumes(pool_name)
 
             self._validate_volumes(volumes)
+            self._wait_for_devices(volumes)
 
             # bail out if we're targeting a single dataset that isn't configured
             if any(
@@ -1292,6 +1295,28 @@ class Program:
                     f"{volume} and {other_volume} both use LUN {volume.lun} on "
                     f"{volume.target_iqn}"
                 )
+
+    @staticmethod
+    def _wait_for_devices(volumes: list[ZFSiSCSIVolume]) -> None:
+        """
+        Waits for the device nodes of all enabled volumes to appear. ZFS and udev create
+        them asynchronously, so they may not exist yet if the pool has only just been
+        imported.
+
+        :param volumes: The volumes.
+        :raise TimeoutError: Raised when some devices don't appear within 30 seconds.
+        """
+
+        deadline = time.monotonic() + 30
+        missing = [volume.device for volume in volumes if volume.enabled]
+
+        while missing := [device for device in missing if not device.exists()]:
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    f"timed out waiting for {', '.join(map(str, missing))}"
+                )
+
+            time.sleep(0.1)
 
     def _get_chap_credentials(self, path: Path) -> CHAPCredentials:
         """
