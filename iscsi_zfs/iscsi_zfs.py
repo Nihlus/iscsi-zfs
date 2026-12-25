@@ -1197,6 +1197,11 @@ class Program:
                 credentials = self._get_chap_credentials(credentials_path)
                 managed_tpg.chap_userid = credentials.username
                 managed_tpg.chap_password = credentials.password
+
+                # initiators with an ACL use its credentials instead of the TPG's
+                for acl in managed_tpg.node_acls:
+                    acl.chap_userid = credentials.username
+                    acl.chap_password = credentials.password
             else:
                 logging.warning("No CHAP credentials available")
 
@@ -1224,6 +1229,11 @@ class Program:
                 )
 
             iscsi_volume.iscsi_lun = managed_lun
+
+            # initiators with an ACL can only see the LUNs that are mapped to it
+            for acl in managed_tpg.node_acls:
+                if managed_lun not in [mapped.tpg_lun for mapped in acl.mapped_luns]:
+                    acl.mapped_lun(managed_lun.lun, managed_lun)
 
         return managed_target
 
