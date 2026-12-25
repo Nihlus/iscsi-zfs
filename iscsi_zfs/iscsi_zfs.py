@@ -494,7 +494,7 @@ class ZFSiSCSIVolume:
 
         raw_portals = "0.0.0.0:3260" if not iscsi_portals else iscsi_portals
         return [
-            (address.strip("[]"), int(port)) for (address, port) in [
+            (address, int(port)) for (address, port) in [
                 raw_portal.rsplit(":", 1) for raw_portal in raw_portals.split(";")
             ]
         ]
