@@ -15,6 +15,7 @@ import subprocess
 from argparse import ArgumentParser, Namespace
 from datetime import datetime, UTC
 from functools import cached_property
+from ipaddress import IPv6Address, IPv4Address
 from itertools import groupby
 from pathlib import Path
 from platform import node
@@ -25,6 +26,7 @@ from filelock import FileLock, Timeout
 from rtslib import NetworkPortal
 from rtslib_fb import RTSRoot, BlockStorageObject, Target, LUN, TPG
 from rtslib_fb.fabric import ISCSIFabricModule
+from rtslib_fb.utils import normalize_wwn
 from slugify import slugify
 
 
@@ -337,6 +339,24 @@ class ZFSiSCSIVolume:
         """
         return self.volume.name
 
+    def validate(self) -> None:
+        """
+        Checks that the volume's iSCSI properties are valid.
+        :raise ValueError: Raised if any of the properties are invalid.
+        """
+
+        for name, attribute in (
+                ("iscsi:target", "target_iqn"),
+                ("iscsi:lun", "lun"),
+                ("iscsi:acls", "acls"),
+                ("iscsi:chap", "use_chap"),
+                ("iscsi:portals", "portals")
+        ):
+            try:
+                getattr(self, attribute)
+            except Exception as e:
+                raise ValueError(f"invalid value for {name}, on {self}") from e
+
     @cached_property
     def device(self) -> Path:
         """
@@ -355,13 +375,17 @@ class ZFSiSCSIVolume:
         unique to this volume is used.
 
         :return: The IQN.
+        :raise RTSLibError: Raised when the target is not a valid IQN.
+        :raise ValueError: Raised when the target is not a valid IQN.
         """
 
+        # ignore the property on disabled volumes so that an invalid value can't
+        # prevent them from being deactivated
         explicit_target = self.volume.properties.get("iscsi:target", {}).get("value")
-        if not explicit_target:
+        if not explicit_target or not self.enabled:
             return self._default_target_name
 
-        return IQN.parse(explicit_target)
+        return IQN.parse(normalize_wwn(("iqn",), explicit_target)[0])
 
     @cached_property
     def lun(self) -> int:
@@ -372,12 +396,17 @@ class ZFSiSCSIVolume:
         number defaults to 0.
 
         :return: The LUN number.
+        :raise ValueError: Raised when the target is not a valid LUN.
         """
         iscsi_lun = self.volume.properties.get("iscsi:lun", {}).get("value")
         if not iscsi_lun:
             return 0
 
-        return int(iscsi_lun)
+        lun = int(iscsi_lun)
+        if lun not in range(0, LUN.MAX_TARGET_LUN + 1):
+            raise ValueError(f"{lun} is not a valid LUN")
+
+        return lun
 
     @cached_property
     def acls(self) -> list[str]:
@@ -389,13 +418,15 @@ class ZFSiSCSIVolume:
         will be empty.
 
         :return: The ACLs, if any.
+        :raise ValueError: Raised when an ACL is not a valid initiator name.
         """
 
         iscsi_acls = self.volume.properties.get("iscsi:acls", {}).get("value")
         if not iscsi_acls:
             return []
 
-        return [acl for acl in iscsi_acls.split(";") if acl]
+        return [normalize_wwn(("iqn", "naa", "eui",), acl)[0] for acl in
+                iscsi_acls.split(";") if acl]
 
     @cached_property
     def use_chap(self) -> bool:
@@ -411,11 +442,18 @@ class ZFSiSCSIVolume:
         CHAP is enabled.
 
         :return: True if CHAP should be enabled; otherwise, false.
+        :raise ValueError: Raised when the value is not "on" or "off".
         """
 
         iscsi_chap = self.volume.properties.get("iscsi:chap", {}).get("value")
         if not iscsi_chap:
             return True
+
+        if iscsi_chap not in ("on", "off"):
+            raise ValueError(
+                f"\"{iscsi_chap}\" is not a valid ZFS boolean (must be \"on\" or "
+                f"\"off\")"
+            )
 
         return iscsi_chap == "on"
 
@@ -498,16 +536,28 @@ class ZFSiSCSIVolume:
         Gets the portals configured for the iSCSI target.
 
         :return: The portals, as pairs of IP addresses and port numbers.
+        :raise ValueError: Raised when a portal is not a valid address and port.
         """
+
+        def parse_portal(raw_portal: str) -> tuple[str, int]:
+            address, port = raw_portal.rsplit(":", 1)
+
+            # we don't use these types, but we want their validation logic
+            if address.startswith("[") and address.endswith("]"):
+                IPv6Address(address[1:-1])
+            else:
+                IPv4Address(address)
+
+            port = int(port)
+            if port not in range(1, 65535 + 1):
+                raise ValueError(f"{port} is not a valid port")
+
+            return address, port
 
         iscsi_portals = self.volume.properties.get("iscsi:portals", {}).get("value")
 
         raw_portals = "0.0.0.0:3260" if not iscsi_portals else iscsi_portals
-        return [
-            (address, int(port)) for (address, port) in [
-                raw_portal.rsplit(":", 1) for raw_portal in raw_portals.split(";")
-            ]
-        ]
+        return [parse_portal(raw_portal) for raw_portal in raw_portals.split(";")]
 
     @cached_property
     def created_at(self) -> datetime:
@@ -581,6 +631,7 @@ class CHAPCredentials:
 
         :param path: The path to the file with the credentials.
         :return: The credentials.
+        :raise ValueError: Raised when the file doesn't contain any credentials.
         """
 
         file_status = os.stat(path)
@@ -600,9 +651,18 @@ class CHAPCredentials:
         # CHAP secrets are arbitrary strings. Disable interpolation so we're certain
         # no special characters get mangled.
         config = configparser.ConfigParser(interpolation=None)
-        config.read(path)
 
-        return CHAPCredentials(config['CHAP']['Username'], config['CHAP']['Password'])
+        try:
+            config.read(path)
+            return CHAPCredentials(
+                config['CHAP']['Username'],
+                config['CHAP']['Password']
+            )
+        except (configparser.Error, KeyError):
+            # leave out the original error since it might contain the password
+            raise ValueError(
+                f"{path} must have a CHAP section with a username and password"
+            ) from None
 
 
 class Program:
@@ -644,6 +704,7 @@ class Program:
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
 
             volumes = self._get_zfs_iscsi_volumes(pool_name)
+            self._validate_volumes(volumes)
 
             self._deactivate(pool_name, dataset_name, volumes)
             self._activate(pool_name, dataset_name, volumes)
@@ -675,6 +736,8 @@ class Program:
             pool_name = parts[0]
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
             volumes = self._get_zfs_iscsi_volumes(pool_name)
+
+            self._validate_volumes(volumes)
 
             # bail out if we're targeting a single dataset that isn't configured
             if any(
@@ -744,7 +807,9 @@ class Program:
             pool_name = parts[0]
             dataset_name = pool_or_dataset_name if len(parts) > 1 else None
 
-            # a whole pool can be deactivated even if it's already been exported
+            # a whole pool can be deactivated even if it's already been exported. We
+            # explicitly don't check for volume validity during deactivation as it only
+            # uses the target, and we want to be permissive during removals.
             volumes = self._get_zfs_iscsi_volumes(pool_name) if dataset_name else []
 
             self._deactivate(pool_name, dataset_name, volumes)
@@ -1161,6 +1226,26 @@ class Program:
             iscsi_volume.iscsi_lun = managed_lun
 
         return managed_target
+
+    def _validate_volumes(self, volumes: list[ZFSiSCSIVolume]) -> None:
+        """
+        Validates the given volumes, raising an error if any of them have invalid
+        configuration. This function should be called before making any changes to the
+        iSCSI configuration.
+
+        :param volumes: The volumes to validate.
+        :raise ValueError: Raised when a volume has invalid configuration.
+        """
+
+        for volume in volumes:
+            if not volume.enabled:
+                # we skip disabled volumes so they don't bring down the entire
+                # transaction
+                continue
+
+            volume.validate()
+            if volume.use_chap and volume.chap_credentials.exists():
+                self._get_chap_credentials(volume.chap_credentials)
 
     def _get_chap_credentials(self, path: Path) -> CHAPCredentials:
         """
