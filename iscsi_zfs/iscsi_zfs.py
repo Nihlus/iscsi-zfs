@@ -810,16 +810,8 @@ class Program:
 
             target_iqn = dataset_volume.target_iqn
 
-            # find the target that belongs to the IQN
-            dataset_target = next(
-                (target for target in targets if target.wwn == str(target_iqn)),
-                None
-            )
-
-            if not dataset_target:
-                raise ValueError(f"dataset {dataset_name} not found")
-
-            targets = [dataset_target]
+            # look up all the targets the dataset belongs to
+            targets = [target for target in targets if target.wwn == str(target_iqn)]
 
         # no targets? nothing to do
         if len(targets) <= 0:
