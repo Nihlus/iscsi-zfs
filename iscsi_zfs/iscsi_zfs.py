@@ -1168,7 +1168,6 @@ class Program:
         managed_tpg = find_managed_tpg(managed_target)
         if not managed_tpg:
             managed_tpg = TPG(managed_target)
-            managed_tpg.enable = True
 
         # clean out other TPGs
         _ = [tpg.delete() for tpg in managed_target.tpgs if tpg != managed_tpg]
@@ -1242,6 +1241,10 @@ class Program:
             for acl in managed_tpg.node_acls:
                 if managed_lun not in [mapped.tpg_lun for mapped in acl.mapped_luns]:
                     acl.mapped_lun(managed_lun.lun, managed_lun)
+
+        # don't let initiators log in until everything is in place. Otherwise, they may
+        # see missing LUNs and fail their outstanding I/O.
+        managed_tpg.enable = True
 
         return managed_target
 
