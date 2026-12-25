@@ -1,3 +1,14 @@
+iscsi-zfs (2.0.0+deb13) UNRELEASED; urgency=medium
+
+  * Various fixes to reliability and speed.
+  * Significantly reduced call count to ZFS and rtslib.
+  * LUNs must now be unique within a target.
+  * iscsi:chap now only permits "on" or "off".
+  * Escaped %% characters in CHAP passwords are now read literally.
+  * Missing CHAP credentials is now a hard error rather than a soft lockout.
+
+ -- Jarl Gullberg <jarl.gullberg@visar-systems.com>  Fri, 25 Dec 2026 20:00:00 +0100
+
 iscsi-zfs (1.2.0+deb13) trixie; urgency=medium
 
   * Port to using zfsutils-linux directly.
