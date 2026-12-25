@@ -973,6 +973,10 @@ class Program:
                     "recreating"
                 )
 
+                # another volume may match the same backstore, so forget about it
+                cache.backstores_by_device.pop(Path(managed_backstore.udev_path), None)
+                cache.backstores_by_name.pop(managed_backstore.name, None)
+
                 managed_backstore.delete()
                 managed_backstore = None
 
