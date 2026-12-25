@@ -21,7 +21,7 @@ All properties are grouped under the `iscsi` ZFS property module.
 | `iscsi:acls`             | `str`  | no                      | A semicolon-separated list of ACL entries to add to the target                 | (unset)                                                         |
 | `iscsi:chap`             | `bool` | no                      | Indicates whether to use CHAP authentication for the target                    | `on`                                                            |
 | `iscsi:chap_credentials` | `str`  | yes, if `iscsi:chap=on` | A path to a file with the username and password to use for CHAP authentication | /etc/iscsi-zfs/chap.conf                              |
-| `iscsi:portals`          | `str`  | no                      | A list of network portals in `address:port` format                             | `0.0.0.0:3260`                                                  |
+| `iscsi:portals`          | `str`  | no                      | A semicolon-separated list of `address:port` portals                             | `0.0.0.0:3260`                                                  |
 
 ## Name Slugs
 Generally, if you do not specify an explicit value for names, one will be 
